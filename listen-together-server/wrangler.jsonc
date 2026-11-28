@@ -1,0 +1,16 @@
+// Neuma Listen Together room server (port of MetrolistGroup/metroserver, GPL-3.0).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "neuma-rooms",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "LIMITER", "class_name": "CreateLimiter" }
+    ]
+  },
+  // The Workers Free plan only allows SQLite-backed Durable Objects.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "CreateLimiter"] }]
+}
