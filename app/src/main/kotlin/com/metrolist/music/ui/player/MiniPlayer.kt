@@ -74,6 +74,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -569,7 +570,7 @@ private fun NewMiniPlayerPlayButton(
                     .size(40.dp)
                     .clip(CircleShape)
                     .border(1.dp, outlineColor.copy(alpha = 0.3f), CircleShape)
-                    .clickable {
+                    .clickable(role = Role.Button) {
                         if (isListenTogetherGuest) {
                             playerConnection.toggleMute()
                             return@clickable
@@ -620,7 +621,7 @@ private fun NewMiniPlayerPlayButton(
             )
             Icon(
                 painter = painterResource(iconRes),
-                contentDescription = null,
+                contentDescription = playbackActionDescription(isListenTogetherGuest, isMuted, playbackState, effectiveIsPlaying),
                 tint = iconTint,
                 modifier = Modifier.size(20.dp),
             )
@@ -638,7 +639,10 @@ private fun NewMiniPlayerSongInfo(
     errorColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val error by LocalPlayerConnection.current?.error?.collectAsState() ?: remember { mutableStateOf(null) }
+    val playerConnection = LocalPlayerConnection.current
+    val error by playerConnection?.error?.collectAsState() ?: remember { mutableStateOf(null) }
+    val waitingForNetwork by playerConnection?.waitingForNetworkConnection?.collectAsState()
+        ?: remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier,
@@ -654,31 +658,39 @@ private fun NewMiniPlayerSongInfo(
                 overflow = TextOverflow.Clip,
                 modifier = Modifier.basicMarquee(iterations = 1, initialDelayMillis = 3000, velocity = 30.dp),
             )
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (metadata.explicit) MIcon.Explicit()
-                 if (metadata.artists.any { it.name.isNotBlank() }) {
-                     Text(
-                         text = metadata.artists.joinToArtistString(" ${stringResource(R.string.and)} ") { it.name },
-                         color = onSurfaceColor.copy(alpha = 0.7f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Clip,
-                        modifier = Modifier.basicMarquee(iterations = 1, initialDelayMillis = 3000, velocity = 30.dp),
-                    )
+            // The mini player only has room for two lines, so a playback problem replaces the
+            // artist line instead of being added as a third line that would be clipped.
+            val statusRes =
+                when {
+                    waitingForNetwork -> R.string.playback_waiting_for_network
+                    error != null -> R.string.error_playing
+                    else -> null
                 }
-            }
-
-            AnimatedVisibility(visible = error != null, enter = fadeIn(), exit = fadeOut()) {
+            if (statusRes != null) {
                 Text(
-                    text = stringResource(R.string.error_playing),
+                    text = stringResource(statusRes),
                     color = errorColor,
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (metadata.explicit) MIcon.Explicit()
+                    if (metadata.artists.any { it.name.isNotBlank() }) {
+                        Text(
+                            text = metadata.artists.joinToArtistString(" ${stringResource(R.string.and)} ") { it.name },
+                            color = onSurfaceColor.copy(alpha = 0.7f),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip,
+                            modifier = Modifier.basicMarquee(iterations = 1, initialDelayMillis = 3000, velocity = 30.dp),
+                        )
+                    }
+                }
             }
         }
     }
@@ -870,7 +882,7 @@ private fun LegacyMiniPlayer(
                 enabled = canSkipNext && !isListenTogetherGuest,
                 onClick = if (isListenTogetherGuest) ({}) else ({ playerConnection.seekToNext() }),
             ) {
-                Icon(painter = painterResource(R.drawable.skip_next), contentDescription = null)
+                Icon(painter = painterResource(R.drawable.skip_next), contentDescription = stringResource(R.string.next))
             }
         }
 
@@ -898,6 +910,23 @@ private fun LegacyMiniPlayer(
         }
     }
 }
+
+/** Describes the action the play/pause control performs for the given playback state. */
+@Composable
+internal fun playbackActionDescription(
+    isListenTogetherGuest: Boolean,
+    isMuted: Boolean,
+    playbackState: Int,
+    isPlaying: Boolean,
+): String =
+    stringResource(
+        when {
+            isListenTogetherGuest -> if (isMuted) R.string.unmute else R.string.mute
+            playbackState == Player.STATE_ENDED -> R.string.player_replay
+            isPlaying -> R.string.pause
+            else -> R.string.play
+        },
+    )
 
 @Composable
 private fun LegacyPlayPauseButton(
@@ -939,7 +968,7 @@ private fun LegacyPlayPauseButton(
                         else -> R.drawable.play
                     },
                 ),
-            contentDescription = null,
+            contentDescription = playbackActionDescription(isListenTogetherGuest, isMuted, playbackState, effectiveIsPlaying),
         )
     }
 }
@@ -996,7 +1025,8 @@ private fun LegacyMiniMediaInfo(
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.info),
-                        contentDescription = null,
+                        // The legacy mini player shows the error only through this icon.
+                        contentDescription = stringResource(R.string.error_playing),
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.align(Alignment.Center),
                     )
@@ -1020,7 +1050,17 @@ private fun LegacyMiniMediaInfo(
                 modifier = Modifier.basicMarquee(),
             )
 
-             if (mediaMetadata.artists.any { it.name.isNotBlank() }) {
+             val waitingForNetwork by LocalPlayerConnection.current?.waitingForNetworkConnection?.collectAsState()
+                 ?: remember { mutableStateOf(false) }
+             if (waitingForNetwork) {
+                 Text(
+                     text = stringResource(R.string.playback_waiting_for_network),
+                     color = MaterialTheme.colorScheme.error,
+                     fontSize = 12.sp,
+                     maxLines = 1,
+                     overflow = TextOverflow.Ellipsis,
+                 )
+             } else if (mediaMetadata.artists.any { it.name.isNotBlank() }) {
                  Text(
                      text = mediaMetadata.artists.joinToArtistString(" ${stringResource(R.string.and)} ") { it.name },
                      color = MaterialTheme.colorScheme.secondary,
@@ -1063,7 +1103,7 @@ private fun SubscribeButton(
                 ).background(
                     color = if (isSubscribed) primaryColor.copy(alpha = 0.1f) else Color.Transparent,
                     shape = CircleShape,
-                ).clickable {
+                ).clickable(role = Role.Button) {
                     database.transaction {
                         val artist = libraryArtist?.artist
                         if (artist != null) {
@@ -1085,7 +1125,7 @@ private fun SubscribeButton(
     ) {
         Icon(
             painter = painterResource(if (isSubscribed) R.drawable.subscribed else R.drawable.subscribe),
-            contentDescription = null,
+            contentDescription = stringResource(if (isSubscribed) R.string.subscribed else R.string.subscribe),
             tint = if (isSubscribed) primaryColor else onSurfaceColor.copy(alpha = 0.7f),
             modifier = Modifier.size(20.dp),
         )
@@ -1119,11 +1159,19 @@ private fun FavoriteButton(
                 ).background(
                     color = if (isLiked) errorColor.copy(alpha = 0.1f) else Color.Transparent,
                     shape = CircleShape,
-                ).clickable { playerConnection.service.toggleLike() },
+                ).clickable(role = Role.Button) { playerConnection.service.toggleLike() },
     ) {
         Icon(
             painter = painterResource(if (isLiked) R.drawable.favorite else R.drawable.favorite_border),
-            contentDescription = null,
+            contentDescription =
+                stringResource(
+                    when {
+                        isEpisode && isLiked -> R.string.remove_from_library
+                        isEpisode -> R.string.add_to_library
+                        isLiked -> R.string.action_remove_like
+                        else -> R.string.like
+                    },
+                ),
             tint = if (isLiked) errorColor else onSurfaceColor.copy(alpha = 0.7f),
             modifier = Modifier.size(20.dp),
         )

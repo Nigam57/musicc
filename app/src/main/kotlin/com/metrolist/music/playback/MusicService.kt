@@ -152,7 +152,13 @@ import com.metrolist.music.discord.DiscordActivityBuilder
 import com.metrolist.music.discord.DiscordTemplateRenderer
 import com.metrolist.music.discord.PresenceStatus
 import com.metrolist.music.constants.EnableLastFMScrobblingKey
+import com.metrolist.music.constants.EnableListenBrainzScrobblingKey
+import com.metrolist.music.constants.ListenBrainzServerUrlKey
+import com.metrolist.music.constants.ListenBrainzTokenKey
+import com.metrolist.music.constants.ListenBrainzUseNowPlayingKey
+import com.metrolist.listenbrainz.ListenBrainzConfig
 import com.metrolist.music.constants.EnableSongCacheKey
+import com.metrolist.music.constants.MaxSongCacheSizeKey
 import com.metrolist.music.constants.PreCacheOnlyWifiKey
 import com.metrolist.music.constants.PreCacheTracksKey
 import com.metrolist.music.constants.HideExplicitKey
@@ -237,12 +243,14 @@ import com.metrolist.music.utils.SyncUtils
 import com.metrolist.music.utils.getArtistSeparator
 import com.metrolist.music.utils.joinToArtistString
 import com.metrolist.music.utils.InnerTubeXPlayer
+import com.metrolist.music.utils.InternalIntents
 import com.metrolist.music.utils.dataStore
 import com.metrolist.music.utils.get
 import com.metrolist.music.utils.reportException
 import com.metrolist.music.widget.MetrolistWidgetManager
 import com.metrolist.music.widget.MusicWidgetReceiver
 import com.metrolist.music.widget.PlaylistWidgetReceiver
+import com.metrolist.music.widget.TurntableWidgetReceiver
 import com.metrolist.music.ui.utils.resize
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
@@ -254,6 +262,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -441,7 +450,6 @@ class MusicService :
     private var fadingPlayer: ExoPlayer? = null
     private var isCrossfading = false
     private var crossfadeJob: Job? = null
-    private var isRunning = false
     private var mediaSession: MediaLibrarySession? = null
     private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
 
@@ -581,7 +589,9 @@ class MusicService :
     )
 
     // Flag to bypass cache when quality changes - forces fresh stream fetch
-    private val bypassCacheForQualityChange = mutableSetOf<String>()
+    // Concurrent: written on the main thread, read and cleared on ExoPlayer loader threads.
+    private val bypassCacheForQualityChange: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     // In-memory negative cache for Qobuz: tracks that recently failed to resolve.
     // Without this, every playback of a YT-native track without a Qobuz match
@@ -591,6 +601,16 @@ class MusicService :
     // the user clears the override / changes match data.
     private val qobuzMissUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val QOBUZ_MISS_TTL_MS = 24 * 60 * 60 * 1000L
+
+    // Backend outages, timeouts and cooldowns say nothing about the catalog, so they only
+    // suppress retries briefly instead of hiding the track from Qobuz for a whole day.
+    private val QOBUZ_TRANSIENT_MISS_TTL_MS = 5 * 60 * 1000L
+
+    // Serialises queue persistence; the sequence number drops snapshots that lost the race
+    // to a newer one so an older queue can never overwrite a newer file.
+    private val queuePersistLock = Any()
+    private val queueSaveSequence = java.util.concurrent.atomic.AtomicLong()
+    private var lastWrittenQueueSequence = 0L
 
     // Enhanced error tracking for strict retry management
     private var currentMediaIdRetryCount = mutableMapOf<String, Int>()
@@ -630,23 +650,37 @@ class MusicService :
             }
         }
 
+    private val connectedAudioOutputs = mutableSetOf<Int>()
+
     private val audioDeviceCallback =
         object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                 super.onAudioDevicesAdded(addedDevices)
-                val hasBluetooth =
-                    addedDevices?.any {
-                        it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                    } == true
+                // Registration reports already-connected devices too; only a later connection should resume.
+                val newBluetooth =
+                    addedDevices.orEmpty().filter { it.isSink && connectedAudioOutputs.add(it.id) }.any { device ->
+                        device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && device.type == AudioDeviceInfo.TYPE_HEARING_AID) ||
+                            (
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                    (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET || device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+                            )
+                    }
 
-                if (hasBluetooth) {
-                    if (dataStore.get(ResumeOnBluetoothConnectKey, false)) {
-                        if (player.playbackState == Player.STATE_READY && !player.isPlaying) {
-                            player.play()
-                        }
+                if (newBluetooth && dataStore.get(ResumeOnBluetoothConnectKey, false)) {
+                    if (player.playbackState == Player.STATE_READY &&
+                        !player.isPlaying &&
+                        castConnectionHandler?.isCasting?.value != true
+                    ) {
+                        player.play()
                     }
                 }
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                super.onAudioDevicesRemoved(removedDevices)
+                removedDevices?.forEach { connectedAudioOutputs.remove(it.id) }
             }
         }
 
@@ -704,6 +738,7 @@ class MusicService :
                 ): MediaNotification {
                     val trackingCallback =
                         MediaNotification.Provider.Callback { notification ->
+                            markOngoingWhilePlaying(mediaSession, notification.notification)
                             latestMediaNotification = notification.notification
                             onNotificationChangedCallback.onNotificationChanged(notification)
                         }
@@ -715,6 +750,7 @@ class MusicService :
                             actionFactory,
                             trackingCallback,
                         ).also { mediaNotification ->
+                            markOngoingWhilePlaying(mediaSession, mediaNotification.notification)
                             latestMediaNotification = mediaNotification.notification
                         }
                 }
@@ -791,6 +827,7 @@ class MusicService :
             }
         registerReceiver(screenStateReceiver, screenStateFilter)
 
+        audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapTo(connectedAudioOutputs) { it.id }
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, null)
 
         audioQuality = startupPrefs!![AudioQualityKey]?.let { value ->
@@ -1229,11 +1266,13 @@ class MusicService :
             }
         }
 
+        // One manager serves Last.fm and ListenBrainz; it exists while either is enabled.
         dataStore.data
-            .map { it[EnableLastFMScrobblingKey] ?: false }
+            .map { (it[EnableLastFMScrobblingKey] ?: false) to (it[EnableListenBrainzScrobblingKey] ?: false) }
             .debounce(300)
             .distinctUntilChanged()
-            .collect(scope) { enabled ->
+            .collect(scope) { (lastFmOn, listenBrainzOn) ->
+                val enabled = lastFmOn || listenBrainzOn
                 if (enabled && scrobbleManager == null) {
                     val delayPercent = dataStore.get(ScrobbleDelayPercentKey, LastFM.DEFAULT_SCROBBLE_DELAY_PERCENT)
                     val minSongDuration =
@@ -1247,10 +1286,27 @@ class MusicService :
                             scrobbleDelaySeconds = delaySeconds,
                         )
                     scrobbleManager?.useNowPlaying = dataStore.get(LastFMUseNowPlaying, false)
+                    scrobbleManager?.listenBrainzNowPlaying = dataStore.get(ListenBrainzUseNowPlayingKey, true)
                 } else if (!enabled && scrobbleManager != null) {
                     scrobbleManager?.destroy()
                     scrobbleManager = null
                 }
+                scrobbleManager?.lastFmEnabled = lastFmOn
+                scrobbleManager?.listenBrainzEnabled = listenBrainzOn
+            }
+
+        dataStore.data
+            .map { prefs ->
+                Triple(
+                    prefs[ListenBrainzTokenKey].orEmpty(),
+                    prefs[ListenBrainzServerUrlKey].orEmpty(),
+                    prefs[ListenBrainzUseNowPlayingKey] ?: true,
+                )
+            }.distinctUntilChanged()
+            .collect(scope) { (token, serverUrl, nowPlaying) ->
+                ListenBrainzConfig.token = token
+                ListenBrainzConfig.serverUrl = serverUrl
+                scrobbleManager?.listenBrainzNowPlaying = nowPlaying
             }
 
         dataStore.data
@@ -2799,7 +2855,6 @@ class MusicService :
 
         setupAudioNormalization()
 
-        // Pre-cache upcoming tracks for offline playback
         triggerPreCache()
 
         // Restart SponsorBlock for the new track (no-op when disabled).
@@ -3490,7 +3545,10 @@ class MusicService :
             return
         }
 
-        if (mediaId != null) {
+        // While offline the failure is the missing connection, not the cached bytes. Wiping
+        // them would throw away the only data that can still be played without a network.
+        val cacheMayBeAtFault = isNetworkConnected.value || isFileNotFoundError(error)
+        if (mediaId != null && cacheMayBeAtFault) {
             performAggressiveCacheClear(mediaId)
         }
 
@@ -3904,6 +3962,16 @@ class MusicService :
         }
     }
 
+    // Now-playing integrations (e.g. Diffuse) only track media notifications flagged ongoing.
+    private fun markOngoingWhilePlaying(
+        mediaSession: MediaSession,
+        notification: Notification,
+    ) {
+        if (mediaSession.player.isPlaying) {
+            notification.flags = notification.flags or Notification.FLAG_ONGOING_EVENT
+        }
+    }
+
     override fun onDeviceVolumeChanged(
         volume: Int,
         muted: Boolean,
@@ -3912,7 +3980,11 @@ class MusicService :
         val pauseOnMute = dataStore.get(PauseOnMute, false)
 
         if ((volume == 0 || muted) && pauseOnMute) {
-            if (player.isPlaying) {
+            val bufferingToPlay =
+                player.playWhenReady &&
+                    player.playbackState == Player.STATE_BUFFERING &&
+                    castConnectionHandler?.isCasting?.value != true
+            if (player.isPlaying || bufferingToPlay) {
                 wasPlayingBeforeVolumeMute = true
                 isPausedByVolumeMute = true
                 player.pause()
@@ -3924,6 +3996,114 @@ class MusicService :
                 player.play()
             }
         }
+    }
+
+
+    /**
+     * Downloads [mediaId] completely into [playerCache]. Stops early when [shouldContinue]
+     * turns false (checked as bytes arrive) or the calling coroutine is cancelled.
+     */
+    private suspend fun cacheSongIntoPlayerCache(
+        mediaId: String,
+        title: String,
+        shouldContinue: () -> Boolean,
+    ) {
+        Timber.tag(PRECACHE_TAG).d("[PRECACHE] Resolving stream for: $title ($mediaId)")
+
+        // Check if URL is already cached
+        val cachedStream = songUrlCache[mediaId]
+
+        val streamUrl: String
+        val streamHeaders: Map<String, String>
+        val contentLength: Long
+
+        if (cachedStream != null) {
+            streamUrl = cachedStream.url
+            streamHeaders = cachedStream.requestHeaders
+            contentLength = database.format(mediaId).first()?.contentLength ?: C.LENGTH_UNSET.toLong()
+            Timber.tag(PRECACHE_TAG).d("[PRECACHE] Using cached URL for $mediaId, contentLength=$contentLength")
+        } else {
+            Timber.tag(PRECACHE_TAG).d("[PRECACHE] Fetching fresh stream URL for: $title ($mediaId)")
+            val cacheGeneration = songUrlCache.generation(mediaId)
+            val song = database.songEntity(mediaId)
+            val playbackData = InnerTubeXPlayer.playerResponseForPlayback(
+                mediaId,
+                audioQuality = audioQuality,
+                connectivityManager = connectivityManager,
+                contentHints = ContentHints(
+                    isExplicit = song?.explicit,
+                    isUploaded = song?.isUploaded,
+                ),
+            ).getOrNull()
+            if (playbackData == null) {
+                Timber.tag(PRECACHE_TAG).w("[PRECACHE] Failed to get playback data for: $title ($mediaId)")
+                return
+            }
+
+            streamUrl = playbackData.streamUrl
+            streamHeaders = playbackData.streamHeaders
+            contentLength = playbackData.format.contentLength ?: C.LENGTH_UNSET.toLong()
+
+            songUrlCache.put(
+                mediaId = mediaId,
+                url = streamUrl,
+                requestHeaders = playbackData.streamHeaders,
+                clientName = playbackData.streamClient,
+                expiresInSeconds = playbackData.streamExpiresInSeconds,
+                requireBoundedRange = playbackData.requireBoundedRange,
+                rangeChunkSizeBytes = playbackData.rangeChunkSizeBytes,
+                useRangeChunks = playbackData.useRangeChunks,
+                expectedGeneration = cacheGeneration,
+            )
+            Timber.tag(PRECACHE_TAG).d("[PRECACHE] Got stream URL for $mediaId: contentLength=$contentLength, expires in ${playbackData.streamExpiresInSeconds}s")
+        }
+
+        // Build a CacheDataSource that writes into playerCache
+        val cacheDataSource = CacheDataSource(
+            playerCache,
+            DefaultDataSource.Factory(
+                this@MusicService,
+                OkHttpDataSource.Factory(
+                    OkHttpClient.Builder()
+                        .proxy(YouTube.proxy)
+                        .proxyAuthenticator { _, response ->
+                            YouTube.proxyAuth?.let { auth ->
+                                response.request
+                                    .newBuilder()
+                                    .header("Proxy-Authorization", auth)
+                                    .build()
+                            } ?: response.request
+                        }.build(),
+                ),
+            ).createDataSource(),
+        )
+
+        val dataSpec = DataSpec.Builder()
+            .setUri(streamUrl.toUri())
+            .setKey(mediaId)
+            .setHttpRequestHeaders(streamHeaders)
+            .setLength(if (contentLength > 0) contentLength else C.LENGTH_UNSET.toLong())
+            .build()
+
+        val startTime = System.currentTimeMillis()
+        Timber.tag(PRECACHE_TAG).d("[PRECACHE] Starting download for: $title ($mediaId), length=${if (contentLength > 0) "${contentLength / 1024}KB" else "unknown"}")
+
+        // CacheWriter downloads the whole stream into playerCache
+        lateinit var cacheWriter: CacheWriter
+        cacheWriter = CacheWriter(
+            cacheDataSource,
+            dataSpec,
+            null, // temporary buffer
+        ) { _, _, _ ->
+            if (!shouldContinue()) cacheWriter.cancel()
+        }
+        // Cancel the CacheWriter when coroutine is cancelled
+        coroutineContext[Job]?.invokeOnCompletion { cacheWriter.cancel() }
+        cacheWriter.cache()
+
+        val elapsed = System.currentTimeMillis() - startTime
+        val cachedBytes = tryOrNull { playerCache.getCachedBytes(mediaId, 0, contentLength) } ?: 0
+        Timber.tag(PRECACHE_TAG).i("[PRECACHE] ✓ Cached: $title ($mediaId) in ${elapsed}ms, cached=${cachedBytes / 1024}KB")
     }
 
     /**
@@ -3998,96 +4178,7 @@ class MusicService :
                 }
 
                 try {
-                    Timber.tag(PRECACHE_TAG).d("[PRECACHE] [$index/${tracksToCache.size}] Resolving stream for: $title ($mediaId)")
-
-                    // Check if URL is already cached
-                    val cachedStream = songUrlCache[mediaId]
-
-                    val streamUrl: String
-                    val contentLength: Long
-
-                    if (cachedStream != null) {
-                        streamUrl = cachedStream.url
-                        contentLength = database.format(mediaId).first()?.contentLength ?: C.LENGTH_UNSET.toLong()
-                        Timber.tag(PRECACHE_TAG).d("[PRECACHE] Using cached URL for $mediaId, contentLength=$contentLength")
-                    } else {
-                        Timber.tag(PRECACHE_TAG).d("[PRECACHE] Fetching fresh stream URL for: $title ($mediaId)")
-                        val cacheGeneration = songUrlCache.generation(mediaId)
-                        val song = database.songEntity(mediaId)
-                        val playbackData = InnerTubeXPlayer.playerResponseForPlayback(
-                            mediaId,
-                            audioQuality = audioQuality,
-                            connectivityManager = connectivityManager,
-                            contentHints = ContentHints(
-                                isExplicit = song?.explicit,
-                                isUploaded = song?.isUploaded,
-                            ),
-                        ).getOrNull()
-                        if (playbackData == null) {
-                            Timber.tag(PRECACHE_TAG).w("[PRECACHE] Failed to get playback data for: $title ($mediaId)")
-                            continue
-                        }
-
-                        streamUrl = playbackData.streamUrl
-                        contentLength = playbackData.format.contentLength ?: C.LENGTH_UNSET.toLong()
-
-                        songUrlCache.put(
-                            mediaId = mediaId,
-                            url = streamUrl,
-                            requestHeaders = playbackData.streamHeaders,
-                            clientName = playbackData.streamClient,
-                            expiresInSeconds = playbackData.streamExpiresInSeconds,
-                            requireBoundedRange = playbackData.requireBoundedRange,
-                            rangeChunkSizeBytes = playbackData.rangeChunkSizeBytes,
-                            useRangeChunks = playbackData.useRangeChunks,
-                            expectedGeneration = cacheGeneration,
-                        )
-                        Timber.tag(PRECACHE_TAG).d("[PRECACHE] Got stream URL for $mediaId: contentLength=$contentLength, expires in ${playbackData.streamExpiresInSeconds}s")
-                    }
-
-                    // Build a CacheDataSource that writes into playerCache
-                    val cacheDataSource = CacheDataSource(
-                        playerCache,
-                        DefaultDataSource.Factory(
-                            this@MusicService,
-                            OkHttpDataSource.Factory(
-                                OkHttpClient.Builder()
-                                    .proxy(YouTube.proxy)
-                                    .proxyAuthenticator { _, response ->
-                                        YouTube.proxyAuth?.let { auth ->
-                                            response.request
-                                                .newBuilder()
-                                                .header("Proxy-Authorization", auth)
-                                                .build()
-                                        } ?: response.request
-                                    }.build(),
-                            ),
-                        ).createDataSource(),
-                    )
-
-                    val dataSpec = DataSpec.Builder()
-                        .setUri(streamUrl.toUri())
-                        .setKey(mediaId)
-                        .setLength(if (contentLength > 0) contentLength else C.LENGTH_UNSET.toLong())
-                        .build()
-
-                    val startTime = System.currentTimeMillis()
-                    Timber.tag(PRECACHE_TAG).d("[PRECACHE] Starting download for: $title ($mediaId), length=${if (contentLength > 0) "${contentLength / 1024}KB" else "unknown"}")
-
-                    // CacheWriter downloads the entire stream into playerCache
-                    val cacheWriter = CacheWriter(
-                        cacheDataSource,
-                        dataSpec,
-                        null, // temporary buffer
-                        null, // no progress listener
-                    )
-                    // Cancel the CacheWriter when coroutine is cancelled
-                    coroutineContext[Job]?.invokeOnCompletion { cacheWriter.cancel() }
-                    cacheWriter.cache()
-
-                    val elapsed = System.currentTimeMillis() - startTime
-                    val cachedBytes = tryOrNull { playerCache.getCachedBytes(mediaId, 0, contentLength) } ?: 0
-                    Timber.tag(PRECACHE_TAG).i("[PRECACHE] ✓ Cached: $title ($mediaId) in ${elapsed}ms, cached=${cachedBytes / 1024}KB")
+                    cacheSongIntoPlayerCache(mediaId, title) { !(wifiOnly && connectivityManager.isActiveNetworkMetered) }
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     Timber.tag(PRECACHE_TAG).e(e, "[PRECACHE] ✗ Failed to pre-cache: $title ($mediaId)")
@@ -4589,16 +4680,14 @@ class MusicService :
                     // Tighter primary timeout (was 15s). 10s is well above the
                     // observed P95 for a real Qobuz match and halves the perceived
                     // "loading" hang for the common "track is not on Qobuz" case.
+                    var qobuzFailureIsTransient = false
                     var qobuzResolved = if (skipQobuzForMiss) {
                         null
                     } else {
                         runCatching {
-                            runBlocking(Dispatchers.IO) {
-                                withTimeout(10_000L) {
-                                    QobuzAudioProvider.resolve(effectiveQuery)
-                                }
-                            }
+                            resolveQobuzWithTimeout(10_000L, effectiveQuery)
                         }.onFailure { e ->
+                            qobuzFailureIsTransient = !isQobuzCatalogMiss(e)
                             val reason = if (e is TimeoutCancellationException) {
                                 "timed out after 10s"
                             } else {
@@ -4628,11 +4717,7 @@ class MusicService :
                         for (altBackend in altBackends) {
                             val altQuery = effectiveQuery.copy(backend = altBackend)
                             qobuzResolved = runCatching {
-                                runBlocking(Dispatchers.IO) {
-                                    withTimeout(5_000L) {
-                                        QobuzAudioProvider.resolve(altQuery)
-                                    }
-                                }
+                                resolveQobuzWithTimeout(5_000L, altQuery)
                             }.onFailure { e ->
                                 val reason = if (e is TimeoutCancellationException) {
                                     "timed out after 5s"
@@ -4651,9 +4736,15 @@ class MusicService :
                     // cascade entirely. Don't pollute the negative cache when we
                     // already have a known match (those failures are transient).
                     if (qobuzResolved == null && !knownOnQobuz) {
-                        qobuzMissUntilMs[mediaId] = System.currentTimeMillis() + QOBUZ_MISS_TTL_MS
+                        val missTtlMs = if (qobuzFailureIsTransient) {
+                            QOBUZ_TRANSIENT_MISS_TTL_MS
+                        } else {
+                            QOBUZ_MISS_TTL_MS
+                        }
+                        qobuzMissUntilMs[mediaId] = System.currentTimeMillis() + missTtlMs
                         Timber.tag("Qobuz").d(
-                            "negative-cache set for %s (%dm)", mediaId, QOBUZ_MISS_TTL_MS / 60_000,
+                            "negative-cache set for %s (%dm, transient=%b)",
+                            mediaId, missTtlMs / 60_000, qobuzFailureIsTransient,
                         )
                     }
 
@@ -4715,6 +4806,17 @@ class MusicService :
                 if (usePlayerCache && playerCache.isCached(mediaId, dataSpec.position, requiredLength)) {
                     recoverSongDeduped(mediaId)
                     return@Factory dataSpec
+                }
+
+                // Offline, a partly cached song can still play from the cache. Requesting only
+                // the cached bytes keeps the read inside the cache; the next request starts at
+                // the gap, finds no network and waits for it like any other offline load.
+                if (usePlayerCache && !isNetworkConnected.value) {
+                    val cachedBytes = playerCache.getCachedLength(mediaId, dataSpec.position, dataSpec.length)
+                    if (cachedBytes > 0) {
+                        Timber.tag(TAG).d("Offline: playing $cachedBytes cached bytes of $mediaId from ${dataSpec.position}")
+                        return@Factory dataSpec.subrange(0, cachedBytes)
+                    }
                 }
 
                 songUrlCache[mediaId]?.let { cachedStream ->
@@ -5023,43 +5125,81 @@ class MusicService :
         }
     }
 
-    private fun writeQueueSnapshot(snapshot: QueueSnapshot) {
-        runCatching {
-            filesDir.resolve(PERSISTENT_QUEUE_FILE).outputStream().use { fos ->
-                ObjectOutputStream(fos).use { oos -> oos.writeObject(snapshot.queue) }
+    private fun writeQueueSnapshot(snapshot: QueueSnapshot, sequence: Long) {
+        synchronized(queuePersistLock) {
+            if (sequence < lastWrittenQueueSequence) return
+            lastWrittenQueueSequence = sequence
+            runCatching {
+                writeObjectAtomically(PERSISTENT_QUEUE_FILE, snapshot.queue)
+            }.onFailure {
+                Timber.tag(TAG).e(it, "Failed to save queue")
+                reportException(it)
             }
-        }.onFailure {
-            Timber.tag(TAG).e(it, "Failed to save queue")
-            reportException(it)
-        }
-        runCatching {
-            filesDir.resolve(PERSISTENT_AUTOMIX_FILE).outputStream().use { fos ->
-                ObjectOutputStream(fos).use { oos -> oos.writeObject(snapshot.automix) }
+            runCatching {
+                writeObjectAtomically(PERSISTENT_AUTOMIX_FILE, snapshot.automix)
+            }.onFailure {
+                Timber.tag(TAG).e(it, "Failed to save automix")
+                reportException(it)
             }
-        }.onFailure {
-            Timber.tag(TAG).e(it, "Failed to save automix")
-            reportException(it)
-        }
-        runCatching {
-            filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE).outputStream().use { fos ->
-                ObjectOutputStream(fos).use { oos -> oos.writeObject(snapshot.state) }
+            runCatching {
+                writeObjectAtomically(PERSISTENT_PLAYER_STATE_FILE, snapshot.state)
+            }.onFailure {
+                Timber.tag(TAG).e(it, "Failed to save player state")
+                reportException(it)
             }
-        }.onFailure {
-            Timber.tag(TAG).e(it, "Failed to save player state")
-            reportException(it)
         }
     }
 
+    /**
+     * Writes to a sibling temp file and renames it over the target, so a process death or a
+     * concurrent reader never observes a half-written file (which would discard the queue).
+     */
+    private fun writeObjectAtomically(fileName: String, value: Any) {
+        val target = filesDir.resolve(fileName)
+        val temp = filesDir.resolve("$fileName.tmp")
+        temp.outputStream().use { fos ->
+            ObjectOutputStream(fos).use { oos -> oos.writeObject(value) }
+        }
+        if (!temp.renameTo(target)) {
+            temp.copyTo(target, overwrite = true)
+            temp.delete()
+        }
+    }
+
+    /**
+     * [QobuzAudioProvider.resolve] blocks on OkHttp and ignores coroutine cancellation, so a
+     * timeout wrapped directly around it never fires. Running it on the service scope and
+     * only awaiting the result lets the loader thread move on to YouTube at the deadline
+     * while the abandoned lookup finishes (and warms the provider cache) in the background.
+     */
+    private fun resolveQobuzWithTimeout(
+        timeoutMs: Long,
+        query: QobuzAudioProvider.Query,
+    ): QobuzAudioProvider.Resolved {
+        val lookup = scope.async(Dispatchers.IO) {
+            runCatching { QobuzAudioProvider.resolve(query) }
+        }
+        return runBlocking {
+            withTimeout(timeoutMs) { lookup.await() }
+        }.getOrThrow()
+    }
+
+    private fun isQobuzCatalogMiss(error: Throwable): Boolean =
+        error is QobuzAudioProvider.QobuzResolutionException &&
+            error.message?.contains("not found", ignoreCase = true) == true
+
     private fun saveQueueToDisk() {
         val snapshot = buildQueueSnapshot() ?: return
-        scope.launch(Dispatchers.IO) { writeQueueSnapshot(snapshot) }
+        val sequence = queueSaveSequence.incrementAndGet()
+        scope.launch(Dispatchers.IO) { writeQueueSnapshot(snapshot, sequence) }
     }
 
     // Blocking variant used by onDestroy where scope is about to be cancelled and we
     // must guarantee the snapshot reaches disk before the service is torn down.
     private fun saveQueueToDiskBlocking() {
         val snapshot = buildQueueSnapshot() ?: return
-        runBlocking(Dispatchers.IO) { writeQueueSnapshot(snapshot) }
+        val sequence = queueSaveSequence.incrementAndGet()
+        runBlocking(Dispatchers.IO) { writeQueueSnapshot(snapshot, sequence) }
     }
 
     /**
@@ -5165,6 +5305,20 @@ class MusicService :
             return
         }
 
+        // A failure while saving state must not leak the session, or the next service
+        // instance fails with a duplicate session ID.
+        try {
+            releasePlaybackState()
+        } finally {
+            mediaSession?.release()
+            runCatching { player.release() }
+            scope.cancel()
+            super.onDestroy()
+            shutdownDeferred.complete(Unit)
+        }
+    }
+
+    private fun releasePlaybackState() {
         val currentMetadata = player.currentMediaItem?.metadata
         if (currentMetadata?.isEpisode == true && player.currentPosition > 0) {
             runBlocking(Dispatchers.IO) {
@@ -5192,7 +5346,6 @@ class MusicService :
         abandonAudioFocus()
         closeAudioEffectSession()
         mediaLibrarySessionCallback.release()
-        mediaSession?.release()
         crossfadeMessage?.cancel()
         crossfadeMessage = null
         crossfadeJob?.cancel()
@@ -5211,12 +5364,8 @@ class MusicService :
         // Note: equalizerService audio processors are cleared in equalizerService.release() if needed,
         // or we can't easily reference the specific processor created in createExoPlayer here without storing it.
         // But since we are destroying the service, it's fine.
-        player.release()
         discordUpdateJob?.cancel()
         sponsorBlockJob?.cancel()
-        scope.cancel()
-        super.onDestroy()
-        shutdownDeferred.complete(Unit)
     }
 
     override fun onBind(intent: Intent?) = super.onBind(intent) ?: binder
@@ -5289,6 +5438,16 @@ class MusicService :
             }
         }
 
+        // The service is exported for media browsers, so any app can start it. The app's own
+        // actions are only honoured when the intent carries this app's internal marker.
+        if (intent != null &&
+            intent.action in INTERNAL_START_ACTIONS &&
+            !InternalIntents.isInternal(this, intent)
+        ) {
+            Timber.tag(TAG).w("Ignoring %s from an external sender", intent.action)
+            return super.onStartCommand(intent, flags, startId)
+        }
+
         when (intent?.action) {
             ACTION_ALARM_TRIGGER -> {
                 handleAlarmTrigger(intent)
@@ -5320,6 +5479,7 @@ class MusicService :
             }
 
             MusicWidgetReceiver.ACTION_UPDATE_WIDGET,
+            TurntableWidgetReceiver.ACTION_UPDATE_TURNTABLE_WIDGET,
             PlaylistWidgetReceiver.ACTION_UPDATE_WIDGET -> {
                 updateWidgetUI(player.isPlaying)
             }
@@ -5595,7 +5755,9 @@ class MusicService :
                     val songData = currentSong.value
                     val song = songData?.song
                     val songTitle = song?.title ?: getString(R.string.no_song_playing)
-                    val artistName = songData?.artists?.joinToArtistString(getArtistSeparator(this@MusicService)) { it.name } ?: getString(R.string.tap_to_open)
+                    val artistName =
+                        songData?.artists?.joinToArtistString(getArtistSeparator(this@MusicService)) { it.name }?.ifBlank { null }
+                            ?: if (songData != null) getString(R.string.unknown_artist) else getString(R.string.tap_to_open)
                     val resolvedIsLiked = isLikedRequested == true
 
                     widgetManager.updateWidgets(
@@ -6088,6 +6250,20 @@ class MusicService :
         const val EXTRA_ALARM_ID = "extra_alarm_id"
         const val EXTRA_ALARM_PLAYLIST_ID = "extra_alarm_playlist_id"
         const val EXTRA_ALARM_RANDOM_SONG = "extra_alarm_random_song"
+
+        /** Start actions that must come from this app; see [InternalIntents]. */
+        private val INTERNAL_START_ACTIONS =
+            setOf(
+                ACTION_ALARM_TRIGGER,
+                MusicWidgetReceiver.ACTION_PLAY_PAUSE,
+                MusicWidgetReceiver.ACTION_LIKE,
+                MusicWidgetReceiver.ACTION_NEXT,
+                MusicWidgetReceiver.ACTION_PREVIOUS,
+                MusicWidgetReceiver.ACTION_UPDATE_WIDGET,
+                TurntableWidgetReceiver.ACTION_UPDATE_TURNTABLE_WIDGET,
+                PlaylistWidgetReceiver.ACTION_UPDATE_WIDGET,
+                PlaylistWidgetReceiver.ACTION_PLAY_TARGET,
+            )
 
         const val ROOT = "root"
         const val SONG = "song"

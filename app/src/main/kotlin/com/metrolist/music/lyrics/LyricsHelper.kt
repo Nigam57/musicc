@@ -28,7 +28,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val MAX_LYRICS_FETCH_MS = 25000L
-private const val PER_PROVIDER_TIMEOUT_MS = 8000L
+// One slow provider must not hold back the ones after it; healthy providers answer in 1-3 s.
+private const val PER_PROVIDER_TIMEOUT_MS = 5000L
 private const val PROVIDER_NONE = ""
 
 // Must be a singleton: MusicService is the only place that collects `preferred`, so a
@@ -49,6 +50,7 @@ constructor(
 
     private val cache = LruCache<String, List<LyricsResult>>(MAX_CACHE_SIZE)
     private var currentLyricsJob: Job? = null
+
 
     suspend fun getLyrics(mediaMetadata: MediaMetadata): LyricsWithProvider {
         currentLyricsJob?.cancel()

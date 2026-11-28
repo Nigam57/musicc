@@ -79,6 +79,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import androidx.navigation.NavController
+import com.metrolist.music.utils.songShareUrl
 
 @Composable
 fun QueueMenu(
@@ -322,7 +323,7 @@ fun QueueMenu(
                                 type = "text/plain"
                                 putExtra(
                                     Intent.EXTRA_TEXT,
-                                    "https://music.youtube.com/watch?v=${mediaMetadata.id}"
+                                    context.songShareUrl(mediaMetadata.id, mediaMetadata.isEpisode)
                                 )
                             }
                             context.startActivity(Intent.createChooser(intent, null))

@@ -33,8 +33,34 @@ object LyricsProviderRegistry {
             return getDefaultProviderOrder()
         }
         val saved = orderString.split(",").map { it.trim() }.filter { it in providerNames }
+        // The settings screen always saves the full list, so a lone "Paxsenix" can only be the
+        // value an earlier version of migrateRemovedProviders wrote on fresh installs. Honouring
+        // it put Paxsenix ahead of every default provider.
+        if (saved == listOf(PAXSENIX)) {
+            return getDefaultProviderOrder()
+        }
         return saved + getDefaultProviderOrder().filter { it !in saved }
     }
+
+    /**
+     * Removes the retired SimpMusic provider from a saved order and adds Paxsenix, its
+     * replacement, at the end. Returns null when [orderString] needs no change. A blank order
+     * means "use the defaults" and is left blank.
+     */
+    fun migrateRemovedProviders(orderString: String): String? {
+        if (orderString.isBlank()) return null
+        if (!orderString.contains(SIMPMUSIC) && orderString.contains(PAXSENIX)) return null
+
+        val order = orderString.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it != SIMPMUSIC }
+            .toMutableList()
+        if (PAXSENIX !in order) order.add(PAXSENIX)
+        return order.joinToString(",")
+    }
+
+    private const val PAXSENIX = "Paxsenix"
+    private const val SIMPMUSIC = "SimpMusic"
 
     fun serializeProviderOrder(providers: List<String>): String {
         return providers.filter { it in providerNames }.joinToString(",")

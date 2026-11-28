@@ -46,6 +46,9 @@ sealed class Screens(
     )
 
     companion object {
-        val MainScreens = listOf(Home, Search, ListenTogether, Library)
+        // Lazy on purpose: building this list while the class is initialising captures a
+        // null for whichever screen object triggered the initialisation (for example when
+        // code references Screens.Home before it ever touches this list).
+        val MainScreens by lazy { listOf(Home, Search, ListenTogether, Library) }
     }
 }

@@ -67,6 +67,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Slider
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -77,6 +78,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,10 +91,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
@@ -103,6 +111,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
@@ -111,6 +123,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -137,6 +150,7 @@ import com.metrolist.music.LocalDownloadUtil
 import com.metrolist.music.LocalListenTogetherManager
 import com.metrolist.music.LocalPlayerConnection
 import com.metrolist.music.R
+import com.metrolist.music.utils.songShareUrl
 import com.metrolist.music.constants.CropAlbumArtKey
 import com.metrolist.music.constants.DarkModeKey
 import com.metrolist.music.constants.HidePlayerThumbnailKey
@@ -391,6 +405,41 @@ fun BottomSheetPlayer(
     var sliderPosition by remember {
         mutableStateOf<Long?>(null)
     }
+
+    // How far the song can play without the network: the player buffer or the cached share
+    // of the stream, whichever reaches further. Polled slowly since it only moves with downloads.
+    var bufferedPosition by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(mediaMetadata?.id, isCasting) {
+        val mediaId = mediaMetadata?.id
+        if (isCasting || mediaId == null) {
+            bufferedPosition = 0L
+            return@LaunchedEffect
+        }
+        val service = playerConnection.service
+        while (isActive) {
+            val knownDuration = duration
+            val cachedPosition =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (knownDuration <= 0L) return@runCatching 0L
+                        if (service.downloadCache.isCached(mediaId, 0, 1)) {
+                            val length = ContentMetadata.getContentLength(service.downloadCache.getContentMetadata(mediaId))
+                            if (length > 0L && service.downloadCache.isCached(mediaId, 0, length)) return@runCatching knownDuration
+                        }
+                        val length = ContentMetadata.getContentLength(service.playerCache.getContentMetadata(mediaId))
+                        if (length <= 0L) return@runCatching 0L
+                        val cachedBytes = service.playerCache.getCachedBytes(mediaId, 0, length)
+                        (knownDuration * (cachedBytes.toDouble() / length)).toLong()
+                    }.getOrDefault(0L)
+                }
+            val playerBuffered = runCatching { playerConnection.player.bufferedPosition }.getOrDefault(0L)
+            bufferedPosition = maxOf(playerBuffered, cachedPosition)
+            delay(1000)
+        }
+    }
+    val bufferedFraction by remember {
+        derivedStateOf { if (duration > 0L) (bufferedPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f }
+    }
     // Track when we last manually set position to avoid Cast overwriting it
     var lastManualSeekTime by remember { mutableLongStateOf(0L) }
 
@@ -398,6 +447,8 @@ fun BottomSheetPlayer(
         mutableStateOf<List<Color>>(emptyList())
     }
     val gradientColorsCache = remember { mutableMapOf<String, List<Color>>() }
+    // Bright covers need a stronger scrim so the fixed white player text stays readable.
+    var blurScrimAlpha by remember { mutableFloatStateOf(BLUR_SCRIM_MIN_ALPHA) }
 
     // Issue #113: automix items can survive across restarts via the persisted queue
     // file even after the user disables "similar content". Gate the auto-append on
@@ -411,6 +462,24 @@ fun BottomSheetPlayer(
 
     val defaultGradientColors = listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceVariant)
     val fallbackColor = MaterialTheme.colorScheme.surface.toArgb()
+
+    LaunchedEffect(mediaMetadata?.thumbnailUrl, playerBackground) {
+        val thumbnailUrl = mediaMetadata?.thumbnailUrl
+        if (playerBackground != PlayerBackgroundStyle.BLUR || thumbnailUrl == null) return@LaunchedEffect
+        val luminance =
+            withContext(Dispatchers.IO) {
+                val request =
+                    ImageRequest
+                        .Builder(context)
+                        .data(thumbnailUrl)
+                        .size(100, 100)
+                        .allowHardware(false)
+                        .build()
+                val bitmap = runCatching { context.imageLoader.execute(request).image?.toBitmap() }.getOrNull()
+                bitmap?.let { averageLuminance(it) }
+            } ?: return@LaunchedEffect
+        blurScrimAlpha = scrimAlphaForLuminance(luminance)
+    }
 
     LaunchedEffect(mediaMetadata?.id, playerBackground) {
         if (playerBackground == PlayerBackgroundStyle.GRADIENT) {
@@ -444,10 +513,11 @@ fun BottomSheetPlayer(
                                         .generate()
                                 }
                             val extractedColors =
-                                PlayerColorExtractor.extractGradientColors(
-                                    palette = palette,
-                                    fallbackColor = fallbackColor,
-                                )
+                                PlayerColorExtractor
+                                    .extractGradientColors(
+                                        palette = palette,
+                                        fallbackColor = fallbackColor,
+                                    ).map { it.limitLuminanceForWhiteText() }
                             gradientColorsCache[currentMetadata.id] = extractedColors
                             withContext(Dispatchers.Main) { gradientColors = extractedColors }
                         }
@@ -873,7 +943,7 @@ fun BottomSheetPlayer(
                                         modifier =
                                             Modifier
                                                 .fillMaxSize()
-                                                .background(Color.Black.copy(alpha = 0.3f)),
+                                                .background(Color.Black.copy(alpha = blurScrimAlpha)),
                                     )
                                 }
                             }
@@ -1002,6 +1072,8 @@ fun BottomSheetPlayer(
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
                         label = "",
                     ) { title ->
+                        // basicMarquee measures the text unbounded, so this is the full title width.
+                        var titleTextWidth by remember { mutableIntStateOf(0) }
                         Text(
                             text = title,
                             style = MaterialTheme.typography.titleLarge,
@@ -1009,8 +1081,10 @@ fun BottomSheetPlayer(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             color = TextBackgroundColor,
+                            onTextLayout = { titleTextWidth = it.size.width },
                             modifier =
                                 Modifier
+                                    .marqueeEdgeFade(edgeWidth = 16.dp, contentWidthPx = { titleTextWidth })
                                     .basicMarquee(iterations = 1, initialDelayMillis = 3000, velocity = 30.dp)
                                     .combinedClickable(
                                         enabled = true,
@@ -1161,7 +1235,10 @@ fun BottomSheetPlayer(
                                 ) {
                                     Icon(
                                         painter = painterResource(R.drawable.fullscreen),
-                                        contentDescription = null,
+                                        contentDescription =
+                                            stringResource(
+                                                if (isFullScreen) R.string.player_exit_full_screen else R.string.player_full_screen,
+                                            ),
                                         modifier = Modifier.size(24.dp),
                                     )
                                 }
@@ -1174,7 +1251,7 @@ fun BottomSheetPlayer(
                                                 type = "text/plain"
                                                 putExtra(
                                                     Intent.EXTRA_TEXT,
-                                                    "https://music.youtube.com/watch?v=${mediaMetadata.id}",
+                                                    context.songShareUrl(mediaMetadata.id, mediaMetadata.isEpisode),
                                                 )
                                             }
                                         context.startActivity(Intent.createChooser(intent, null))
@@ -1189,7 +1266,7 @@ fun BottomSheetPlayer(
                                 ) {
                                     Icon(
                                         painter = painterResource(R.drawable.share),
-                                        contentDescription = null,
+                                        contentDescription = stringResource(R.string.share),
                                         modifier = Modifier.size(24.dp),
                                     )
                                 }
@@ -1227,7 +1304,7 @@ fun BottomSheetPlayer(
                                 ) {
                                     Icon(
                                         painter = painterResource(R.drawable.more_horiz),
-                                        contentDescription = null,
+                                        contentDescription = stringResource(R.string.lyrics_options),
                                         modifier = Modifier.size(24.dp),
                                     )
                                 }
@@ -1254,7 +1331,7 @@ fun BottomSheetPlayer(
                                                     R.drawable.favorite_border
                                                 },
                                             ),
-                                        contentDescription = null,
+                                        contentDescription = favoriteActionDescription(isEpisode, isFavorite),
                                         modifier = Modifier.size(24.dp),
                                     )
                                 }
@@ -1270,11 +1347,14 @@ fun BottomSheetPlayer(
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(24.dp))
                                         .background(textButtonColor)
-                                        .clickable { isFullScreen = !isFullScreen },
+                                        .clickable(role = Role.Button) { isFullScreen = !isFullScreen },
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.fullscreen),
-                                    contentDescription = null,
+                                    contentDescription =
+                                        stringResource(
+                                            if (isFullScreen) R.string.player_exit_full_screen else R.string.player_full_screen,
+                                        ),
                                     tint = iconButtonColor,
                                     modifier =
                                         Modifier
@@ -1289,14 +1369,14 @@ fun BottomSheetPlayer(
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(24.dp))
                                         .background(textButtonColor)
-                                        .clickable {
+                                        .clickable(role = Role.Button) {
                                             val intent =
                                                 Intent().apply {
                                                     action = Intent.ACTION_SEND
                                                     type = "text/plain"
                                                     putExtra(
                                                         Intent.EXTRA_TEXT,
-                                                        "https://music.youtube.com/watch?v=${mediaMetadata.id}",
+                                                        context.songShareUrl(mediaMetadata.id, mediaMetadata.isEpisode),
                                                     )
                                                 }
                                             context.startActivity(Intent.createChooser(intent, null))
@@ -1304,7 +1384,7 @@ fun BottomSheetPlayer(
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.share),
-                                    contentDescription = null,
+                                    contentDescription = stringResource(R.string.share),
                                     tint = iconButtonColor,
                                     modifier =
                                         Modifier
@@ -1326,7 +1406,7 @@ fun BottomSheetPlayer(
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(24.dp))
                                         .background(textButtonColor)
-                                        .clickable {
+                                        .clickable(role = Role.Button) {
                                             menuState.show {
                                                 com.metrolist.music.ui.menu.LyricsMenu(
                                                     lyricsProvider = { currentLyrics },
@@ -1346,7 +1426,7 @@ fun BottomSheetPlayer(
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.more_horiz),
-                                    contentDescription = null,
+                                    contentDescription = stringResource(R.string.lyrics_options),
                                     tint = iconButtonColor,
                                     modifier =
                                         Modifier
@@ -1394,6 +1474,13 @@ fun BottomSheetPlayer(
                         },
                         enabled = !isListenTogetherGuest,
                         colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
+                        track = { sliderState ->
+                            BufferedDefaultSliderTrack(
+                                sliderState = sliderState,
+                                bufferedFraction = bufferedFraction,
+                                colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
+                            )
+                        },
                         modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
                     )
                 }
@@ -1474,8 +1561,9 @@ fun BottomSheetPlayer(
                         enabled = !isListenTogetherGuest,
                         thumb = { Spacer(modifier = Modifier.size(0.dp)) },
                         track = { sliderState ->
-                            PlayerSliderTrack(
+                            BufferedSlimSliderTrack(
                                 sliderState = sliderState,
+                                bufferedFraction = bufferedFraction,
                                 colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
                             )
                         },
@@ -1604,7 +1692,7 @@ fun BottomSheetPlayer(
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.skip_previous),
-                                    contentDescription = null,
+                                    contentDescription = stringResource(R.string.previous),
                                     modifier = Modifier.size(32.dp),
                                 )
                             }
@@ -1656,12 +1744,8 @@ fun BottomSheetPlayer(
                                                     if (effectiveIsPlaying) R.drawable.pause else R.drawable.play
                                                 },
                                             ),
-                                        contentDescription =
-                                            if (isListenTogetherGuest) {
-                                                if (isMuted) stringResource(R.string.unmute) else stringResource(R.string.mute)
-                                            } else {
-                                                if (effectiveIsPlaying) stringResource(R.string.pause) else stringResource(R.string.play)
-                                            },
+                                        // The adjacent text already labels this button.
+                                        contentDescription = null,
                                         modifier = Modifier.size(32.dp),
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -1696,7 +1780,7 @@ fun BottomSheetPlayer(
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.skip_next),
-                                    contentDescription = null,
+                                    contentDescription = stringResource(R.string.next),
                                     modifier = Modifier.size(32.dp),
                                 )
                             }
@@ -1720,6 +1804,7 @@ fun BottomSheetPlayer(
                                     color = TextBackgroundColor,
                                     modifier =
                                         Modifier
+                                            .playerButtonSemantics(repeatModeDescription(repeatMode))
                                             .size(32.dp)
                                             .padding(4.dp)
                                             .align(Alignment.Center)
@@ -1740,6 +1825,7 @@ fun BottomSheetPlayer(
                                     color = TextBackgroundColor,
                                     modifier =
                                         Modifier
+                                            .playerButtonSemantics(stringResource(R.string.previous))
                                             .size(32.dp)
                                             .align(Alignment.Center)
                                             .alpha(if (isListenTogetherGuest) 0.5f else 1f),
@@ -1755,7 +1841,7 @@ fun BottomSheetPlayer(
                                         .size(72.dp)
                                         .clip(RoundedCornerShape(playPauseRoundness))
                                         .background(textButtonColor)
-                                        .clickable {
+                                        .clickable(role = Role.Button) {
                                             if (isListenTogetherGuest) {
                                                 playerConnection.toggleMute()
                                                 return@clickable
@@ -1790,7 +1876,13 @@ fun BottomSheetPlayer(
                                                 R.drawable.play
                                             },
                                         ),
-                                    contentDescription = null,
+                                    contentDescription =
+                                        playbackActionDescription(
+                                            isListenTogetherGuest,
+                                            isMuted,
+                                            playbackState,
+                                            effectiveIsPlaying,
+                                        ),
                                     colorFilter = ColorFilter.tint(iconButtonColor),
                                     modifier =
                                         Modifier
@@ -1808,6 +1900,7 @@ fun BottomSheetPlayer(
                                     color = TextBackgroundColor,
                                     modifier =
                                         Modifier
+                                            .playerButtonSemantics(stringResource(R.string.next))
                                             .size(32.dp)
                                             .align(Alignment.Center)
                                             .alpha(if (isListenTogetherGuest) 0.5f else 1f),
@@ -1824,6 +1917,7 @@ fun BottomSheetPlayer(
                                     color = if (isFavorite) MaterialTheme.colorScheme.error else TextBackgroundColor,
                                     modifier =
                                         Modifier
+                                            .playerButtonSemantics(favoriteActionDescription(isEpisode, isFavorite))
                                             .size(32.dp)
                                             .padding(4.dp)
                                             .align(Alignment.Center),
@@ -2134,6 +2228,38 @@ fun InlineLyricsView(
     }
 }
 
+/**
+ * Fades both horizontal edges of marquee text while it is wider than its bounds. basicMarquee
+ * clips hard at its own bounds, which made a scrolling title look cut off by the adjacent buttons.
+ * [contentWidthPx] is read during draw only, so width changes never trigger recomposition.
+ */
+private fun Modifier.marqueeEdgeFade(
+    edgeWidth: Dp,
+    contentWidthPx: () -> Int,
+): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            if (contentWidthPx() <= size.width) return@drawWithContent
+            val edgePx = edgeWidth.toPx().coerceAtMost(size.width / 2f)
+            drawRect(
+                brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = edgePx),
+                size = Size(edgePx, size.height),
+                blendMode = BlendMode.DstIn,
+            )
+            drawRect(
+                brush =
+                    Brush.horizontalGradient(
+                        listOf(Color.Black, Color.Transparent),
+                        startX = size.width - edgePx,
+                        endX = size.width,
+                    ),
+                topLeft = Offset(size.width - edgePx, 0f),
+                size = Size(edgePx, size.height),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+
 @Composable
 private fun PlayerMoreMenuButton(
     mediaMetadata: MediaMetadata,
@@ -2152,7 +2278,7 @@ private fun PlayerMoreMenuButton(
                 .size(40.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(textButtonColor)
-                .clickable {
+                .clickable(role = Role.Button) {
                     menuState.show {
                         PlayerMenu(
                             mediaMetadata = mediaMetadata,
@@ -2171,8 +2297,58 @@ private fun PlayerMoreMenuButton(
     ) {
         Image(
             painter = painterResource(R.drawable.more_horiz),
-            contentDescription = null,
+            contentDescription = stringResource(R.string.more_options),
             colorFilter = ColorFilter.tint(iconButtonColor),
         )
     }
+}
+
+/** Labels [ResizableIconButton], whose icon has no content description of its own. */
+private fun Modifier.playerButtonSemantics(label: String): Modifier =
+    semantics {
+        contentDescription = label
+        role = Role.Button
+    }
+
+@Composable
+private fun favoriteActionDescription(
+    isEpisode: Boolean,
+    isFavorite: Boolean,
+): String =
+    stringResource(
+        when {
+            isEpisode && isFavorite -> R.string.remove_from_library
+            isEpisode -> R.string.add_to_library
+            isFavorite -> R.string.action_remove_like
+            else -> R.string.like
+        },
+    )
+
+private const val BLUR_SCRIM_MIN_ALPHA = 0.3f
+private const val BLUR_SCRIM_MAX_ALPHA = 0.55f
+private const val MAX_GRADIENT_LUMINANCE = 0.4f
+
+private fun averageLuminance(bitmap: android.graphics.Bitmap): Float {
+    val sample = android.graphics.Bitmap.createScaledBitmap(bitmap, 8, 8, true)
+    var total = 0f
+    for (y in 0 until sample.height) {
+        for (x in 0 until sample.width) {
+            total += Color(sample.getPixel(x, y)).luminance()
+        }
+    }
+    val pixelCount = sample.width * sample.height
+    if (sample !== bitmap) sample.recycle()
+    return total / pixelCount
+}
+
+private fun scrimAlphaForLuminance(luminance: Float): Float {
+    val t = ((luminance - 0.35f) / 0.4f).coerceIn(0f, 1f)
+    return BLUR_SCRIM_MIN_ALPHA + (BLUR_SCRIM_MAX_ALPHA - BLUR_SCRIM_MIN_ALPHA) * t
+}
+
+private fun Color.limitLuminanceForWhiteText(): Color {
+    val luminance = luminance()
+    if (luminance <= MAX_GRADIENT_LUMINANCE) return this
+    val factor = MAX_GRADIENT_LUMINANCE / luminance
+    return copy(red = red * factor, green = green * factor, blue = blue * factor)
 }

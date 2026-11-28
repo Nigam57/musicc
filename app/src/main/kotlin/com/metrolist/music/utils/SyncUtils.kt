@@ -743,10 +743,15 @@ class SyncUtils @Inject constructor(
                     // Wrap all DB writes in a single transaction so Room emits
                     // only one Flow update with the final state, preventing UI
                     // flickering from intermediate states during sync
+                    // completed() throws on any pagination failure, so reaching here means the
+                    // list is complete. Only unlike what YouTube previously listed and now omits.
+                    val previousIds = LikedSyncStore.read(context, LikedSyncService.YOUTUBE)
+                    val idsToUnlike = likesToRemove(previousIds, remoteIds, complete = true)
+
                     database.withTransaction {
-                        localSongs.filterNot { it.id in remoteIds }.forEach { song ->
+                        localSongs.filter { it.id in idsToUnlike }.forEach { song ->
                             try {
-                                update(song.song.localToggleLike())
+                                update(song.song.copy(liked = false, likedDate = null))
                             } catch (e: Exception) {
                                 Timber.e(e, "Failed to update song: ${song.id}")
                             }
@@ -771,6 +776,7 @@ class SyncUtils @Inject constructor(
                         }
                     }
 
+                    LikedSyncStore.write(context, LikedSyncService.YOUTUBE, remoteIds)
                     updateState { copy(likedSongs = SyncStatus.Completed) }
                     Timber.d("Synced ${remoteSongs.size} liked songs")
                 } catch (e: Exception) {
@@ -1217,10 +1223,9 @@ class SyncUtils @Inject constructor(
      *     misses cost one YouTube search each.
      *  3. In a single Room transaction:
      *     a. Insert/update each resolved track with `liked = true`.
-     *     b. Unlike local songs whose mapped `spotifyId` is no longer present
-     *        in the remote set. To avoid wiping unmapped likes (Meld-only or
-     *        not-yet-resolved tracks), the unlike branch only fires for songs
-     *        with an existing [SpotifyMatchEntity] for their YouTube id.
+     *     b. Unlike local songs that the previous complete Spotify sync reported
+     *        and this one no longer does (see [likesToRemove]). Never fires on a
+     *        first, capped or otherwise partial fetch.
      */
     private suspend fun executeSyncSpotifyLikedSongs() = withContext(Dispatchers.IO) {
         if (!spotifySyncLikes) {
@@ -1259,6 +1264,9 @@ class SyncUtils @Inject constructor(
                     break
                 }
             }
+            // A capped or short-paged fetch is partial: it must never drive unlikes or
+            // overwrite the stored snapshot.
+            val fetchComplete = offset >= total
             Timber.d("Spotify likes: fetched ${remoteTracks.size} of $total tracks")
 
             // 2. Resolve to YouTube via the mapper, in parallel but bounded so
@@ -1286,7 +1294,6 @@ class SyncUtils @Inject constructor(
                 }.awaitAll().filterNotNull()
             }
 
-            val resolvedSpotifyIds = resolved.map { it.track.id }.toSet()
             Timber.d("Spotify likes: resolved ${resolved.size}/${remoteTracks.size} to YouTube ids")
 
             // 3. Read local liked songs once, outside the transaction (Flow.first
@@ -1299,12 +1306,19 @@ class SyncUtils @Inject constructor(
             // Batch-fetch the Spotify matches for local liked songs that weren't just
             // resolved, in a single indexed query, instead of one reverse lookup per
             // song inside the transaction (previously an N+1 over the match table).
-            val unlikeCandidateIds = localLiked.map { it.id }.filter { it !in resolvedYtIds }
-            val matchByYtId = if (unlikeCandidateIds.isEmpty()) {
-                emptyMap()
-            } else {
-                database.getSpotifyMatchesByYouTubeIds(unlikeCandidateIds).associateBy { it.youtubeId }
+            val previousIds = LikedSyncStore.read(context, LikedSyncService.SPOTIFY)
+
+            // A track whose mapping failed this time (transient search error) is still liked on
+            // Spotify if its cached match points at a track we fetched, so count it as present.
+            val remoteSpotifyIds = remoteTracks.map { it.id }.toSet()
+            val unresolvedPreviousIds = previousIds.orEmpty().filter { it !in resolvedYtIds }
+            val stillLikedYtIds = unresolvedPreviousIds.chunked(500).flatMap { chunk ->
+                database.getSpotifyMatchesByYouTubeIds(chunk)
+                    .filter { it.spotifyId in remoteSpotifyIds }
+                    .map { it.youtubeId }
             }
+            val currentIds = resolvedYtIds + stillLikedYtIds
+            val idsToUnlike = likesToRemove(previousIds, currentIds, fetchComplete)
 
             val now = LocalDateTime.now()
 
@@ -1324,21 +1338,20 @@ class SyncUtils @Inject constructor(
                     }
                 }
 
-                // 3b. Unlike locally only when we have a confirmed Spotify mapping
-                //     for the song *and* that mapping points to a track that is
-                //     no longer liked on Spotify. Songs with no Spotify match are
-                //     left alone — they may simply have never been resolved.
+                // 3b. Unlike locally only songs Spotify reported at the last complete
+                //     sync that are now gone (the user unliked them on Spotify).
                 localLiked.forEach { song ->
-                    if (song.id in resolvedYtIds) return@forEach
-                    val match = matchByYtId[song.id] ?: return@forEach
-                    if (match.spotifyId !in resolvedSpotifyIds) {
-                        try {
-                            update(song.song.copy(liked = false, likedDate = null))
-                        } catch (e: Exception) {
-                            Timber.e(e, "Failed to unlike song ${song.id} after Spotify removal")
-                        }
+                    if (song.id !in idsToUnlike) return@forEach
+                    try {
+                        update(song.song.copy(liked = false, likedDate = null))
+                    } catch (e: Exception) {
+                        Timber.e(e, "Failed to unlike song ${song.id} after Spotify removal")
                     }
                 }
+            }
+
+            if (fetchComplete) {
+                LikedSyncStore.write(context, LikedSyncService.SPOTIFY, currentIds)
             }
 
             updateState { copy(likedSongs = SyncStatus.Completed) }

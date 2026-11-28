@@ -131,6 +131,9 @@ val AudioFocusEnabledKey = booleanPreferencesKey("audioFocusEnabled")
 val AutoLoadMoreKey = booleanPreferencesKey("autoLoadMore")
 val DisableLoadMoreWhenRepeatAllKey = booleanPreferencesKey("disableLoadMoreWhenRepeatAll")
 val AutoDownloadOnLikeKey = booleanPreferencesKey("autoDownloadOnLike")
+val AutoDownloadSavedCollectionsKey = booleanPreferencesKey("autoDownloadSavedCollections")
+val EnableYouTubeCaptionsKey = booleanPreferencesKey("enableYouTubeCaptions")
+val SongShareLinkKey = stringPreferencesKey("songShareLink")
 val SimilarContent = booleanPreferencesKey("similarContent")
 val AutoSkipNextOnErrorKey = booleanPreferencesKey("autoSkipNextOnError")
 val StopMusicOnTaskClearKey = booleanPreferencesKey("stopMusicOnTaskClear")
@@ -190,6 +193,11 @@ val ListenTogetherIsHostKey = booleanPreferencesKey("listenTogetherIsHost")
 val ListenTogetherSessionTimestampKey = longPreferencesKey("listenTogetherSessionTimestamp")
 
 val LastFMSessionKey = stringPreferencesKey("lastfmSession")
+val EnableListenBrainzScrobblingKey = booleanPreferencesKey("listenBrainzScrobblingEnable")
+val ListenBrainzUseNowPlayingKey = booleanPreferencesKey("listenBrainzUseNowPlaying")
+val ListenBrainzTokenKey = stringPreferencesKey("listenBrainzToken")
+val ListenBrainzUsernameKey = stringPreferencesKey("listenBrainzUsername")
+val ListenBrainzServerUrlKey = stringPreferencesKey("listenBrainzServerUrl")
 val LastFMUsernameKey = stringPreferencesKey("lastfmUsername")
 val EnableLastFMScrobblingKey = booleanPreferencesKey("lastfmScrobblingEnable")
 val LastFMUseNowPlaying = booleanPreferencesKey("lastfmUseNowPlaying")
@@ -809,3 +817,5 @@ val CountryCodeToName =
         "YE" to "Yemen",
         "ZW" to "Zimbabwe",
     )
+
+val SwipeToRemoveFromQueueWhenLockedKey = booleanPreferencesKey("swipeToRemoveFromQueueWhenLocked")

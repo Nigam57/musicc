@@ -44,6 +44,7 @@ import com.metrolist.music.ui.component.IconButton
 import com.metrolist.music.ui.component.Material3SettingsGroup
 import com.metrolist.music.ui.component.Material3SettingsItem
 import com.metrolist.music.ui.utils.backToMain
+import com.metrolist.music.utils.CrashReporter
 import com.metrolist.music.utils.rememberPreference
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -250,7 +251,17 @@ fun PrivacySettings(
                 Material3SettingsItem(
                     icon = painterResource(R.drawable.bug_report),
                     title = { Text(stringResource(R.string.crash_reporting)) },
-                    description = { Text(stringResource(R.string.crash_reporting_desc)) },
+                    description = {
+                        Text(
+                            stringResource(
+                                if (CrashReporter.isAutomaticReportingAvailable) {
+                                    R.string.crash_reporting_desc
+                                } else {
+                                    R.string.crash_reporting_desc_manual
+                                },
+                            ),
+                        )
+                    },
                     trailingContent = {
                         Switch(
                             checked = crashReportingEnabled,

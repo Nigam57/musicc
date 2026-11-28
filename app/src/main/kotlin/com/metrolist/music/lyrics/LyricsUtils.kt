@@ -505,7 +505,7 @@ object LyricsUtils {
                 val lineTimeMs = minutes * DateUtils.MINUTE_IN_MILLIS + seconds * DateUtils.SECOND_IN_MILLIS + millisPart
                 
                 // Parse word-level timestamps from content
-                val wordTimings = parseRichSyncWords(content, index, lines)
+                val wordTimings = parseRichSyncWords(content, index, lines, lineTimeMs / 1000.0)
                     ?: run {
                         val nextLine = lines.getOrNull(index + 1)?.trim() ?: ""
                         if (nextLine.startsWith("<") && nextLine.endsWith(">")) {
@@ -550,7 +550,7 @@ object LyricsUtils {
                 }
 
                 // Parse word-level timestamps from content
-                val wordTimings = parseRichSyncWords(content, index, lines)
+                val wordTimings = parseRichSyncWords(content, index, lines, lineTimeMs / 1000.0)
                     ?: run {
                         val nextLine = lines.getOrNull(index + 1)?.trim() ?: ""
                         if (nextLine.startsWith("<") && nextLine.endsWith(">")) {
@@ -575,7 +575,7 @@ object LyricsUtils {
      * Parse word timestamps from rich sync content
      * Format: <MM:SS.mm> word <MM:SS.mm> word ...
      */
-    private fun parseRichSyncWords(content: String, currentIndex: Int, allLines: List<String>): List<WordTimestamp>? {
+    private fun parseRichSyncWords(content: String, currentIndex: Int, allLines: List<String>, lineStartSeconds: Double? = null): List<WordTimestamp>? {
         val wordMatches = RICH_SYNC_WORD_REGEX.findAll(content).toList()
 
         if (wordMatches.isEmpty()) return null
@@ -598,6 +598,29 @@ object LyricsUtils {
         } else null
 
         val wordTimings = mutableListOf<WordTimestamp>()
+
+        // Text ahead of the first word tag would otherwise vanish from the timed words.
+        val leadingText = content.substring(0, wordMatches.first().range.first).trim()
+        if (leadingText.isNotEmpty()) {
+            val firstMatch = wordMatches.first()
+            val firstFraction = firstMatch.groupValues[3].toLongOrNull() ?: 0L
+            val firstStart = (firstMatch.groupValues[1].toLongOrNull() ?: 0L) * 60.0 +
+                (firstMatch.groupValues[2].toLongOrNull() ?: 0L) +
+                if (firstMatch.groupValues[3].length == 3) firstFraction / 1000.0 else firstFraction / 100.0
+            val leadingStart = lineStartSeconds?.coerceAtMost(firstStart) ?: firstStart
+            leadingText.split(Regex("\\s+")).filter { it.isNotBlank() }.forEachIndexed { i, word ->
+                val count = leadingText.split(Regex("\\s+")).size
+                val span = firstStart - leadingStart
+                wordTimings.add(
+                    WordTimestamp(
+                        word,
+                        leadingStart + span * i / count,
+                        leadingStart + span * (i + 1) / count,
+                        true,
+                    ),
+                )
+            }
+        }
 
         wordMatches.forEachIndexed { index, match ->
             val minutes = match.groupValues[1].toLongOrNull() ?: 0L

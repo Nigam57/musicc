@@ -440,6 +440,7 @@ fun LocalPlaylistScreen(
             dragInfo?.let { (from, to) ->
                 viewModel.viewModelScope.launch(Dispatchers.IO) {
                     database.withTransaction {
+                        normalizePlaylistPositions(viewModel.playlistId)
                         move(viewModel.playlistId, from, to)
                     }
 

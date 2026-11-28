@@ -432,7 +432,7 @@ fun StatsScreen(
             if (!isSearching) {
                 item(key = "mostPlayedSongs") {
                     NavigationTitle(
-                        title = "${mostPlayedSongsStats.size} ${stringResource(id = R.string.songs)}",
+                        title = pluralStringResource(R.plurals.n_song, mostPlayedSongsStats.size, mostPlayedSongsStats.size),
                         onPlayAllClick =
                             if (orderedMostPlayedSongs.isNotEmpty()) {
                                 {
@@ -512,7 +512,7 @@ fun StatsScreen(
             if (!isSearching) {
                 item(key = "mostPlayedArtists") {
                     NavigationTitle(
-                        title = "${mostPlayedArtists.size} ${stringResource(id = R.string.artists)}",
+                        title = pluralStringResource(R.plurals.n_artist, mostPlayedArtists.size, mostPlayedArtists.size),
                         modifier = Modifier.animateItem(),
                     )
 
@@ -561,7 +561,7 @@ fun StatsScreen(
             if (!isSearching) {
                 item(key = "mostPlayedAlbums") {
                     NavigationTitle(
-                        title = "${mostPlayedAlbums.size} ${stringResource(id = R.string.albums)}",
+                        title = pluralStringResource(R.plurals.n_album, mostPlayedAlbums.size, mostPlayedAlbums.size),
                         modifier = Modifier.animateItem(),
                     )
 

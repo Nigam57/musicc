@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -263,7 +264,15 @@ fun ListDialog(
                         .padding(vertical = 24.dp)
                         .imePadding(),
             ) {
-                LazyColumn(content = content)
+                val listState = rememberLazyListState()
+                // The scrollbar only appears for long lists (see minItemCountForScroll).
+                Box {
+                    LazyColumn(state = listState, content = content)
+                    DraggableScrollbar(
+                        scrollState = listState,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
             }
         }
     }

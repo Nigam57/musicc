@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -91,6 +92,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,6 +111,7 @@ import com.metrolist.music.R
 import com.metrolist.music.constants.ListItemHeight
 import com.metrolist.music.constants.PlayerBackgroundStyle
 import com.metrolist.music.constants.QueueEditLockKey
+import com.metrolist.music.constants.SwipeToRemoveFromQueueWhenLockedKey
 import com.metrolist.music.constants.UseNewPlayerDesignKey
 import com.metrolist.music.extensions.metadata
 import com.metrolist.music.extensions.move
@@ -214,6 +220,7 @@ fun Queue(
     }
 
     var locked by rememberPreference(QueueEditLockKey, defaultValue = true)
+    val swipeToRemoveWhenLocked by rememberPreference(SwipeToRemoveFromQueueWhenLockedKey, defaultValue = false)
 
     val (useNewPlayerDesign, onUseNewPlayerDesignChange) =
         rememberPreference(
@@ -298,6 +305,7 @@ fun Queue(
 
                     PlayerQueueButton(
                         icon = R.drawable.queue_music,
+                        contentDescription = stringResource(R.string.queue),
                         onClick = { state.expandSoft() },
                         isActive = false,
                         shape = queueShape,
@@ -311,6 +319,7 @@ fun Queue(
 
                     PlayerQueueButton(
                         icon = R.drawable.bedtime,
+                        contentDescription = stringResource(R.string.sleep_timer),
                         onClick = {
                             if (sleepTimerEnabled) {
                                 playerConnection.service.sleepTimer?.clear()
@@ -333,6 +342,8 @@ fun Queue(
                     val shuffleModeEnabled by playerConnection.shuffleModeEnabled.collectAsStateWithLifecycle()
                     PlayerQueueButton(
                         icon = R.drawable.shuffle,
+                        contentDescription = stringResource(R.string.shuffle),
+                        isToggle = true,
                         onClick = {
                             playerConnection.player.shuffleModeEnabled = !shuffleModeEnabled
                         },
@@ -349,6 +360,8 @@ fun Queue(
 
                     PlayerQueueButton(
                         icon = R.drawable.lyrics,
+                        contentDescription = stringResource(R.string.lyrics),
+                        isToggle = true,
                         onClick = { onToggleLyrics() },
                         isActive = showInlineLyrics,
                         shape = middleShape,
@@ -367,6 +380,7 @@ fun Queue(
                                 Player.REPEAT_MODE_ONE -> R.drawable.repeat_one
                                 else -> R.drawable.repeat
                             },
+                        contentDescription = repeatModeDescription(repeatMode),
                         onClick = {
                             playerConnection.player.toggleRepeatMode()
                         },
@@ -389,7 +403,7 @@ fun Queue(
                                 .size(buttonSize)
                                 .clip(CircleShape)
                                 .background(textButtonColor)
-                                .clickable {
+                                .clickable(role = Role.Button) {
                                     menuState.show {
                                         PlayerMenu(
                                             mediaMetadata = mediaMetadata,
@@ -409,7 +423,7 @@ fun Queue(
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.more_vert),
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.more_options),
                             modifier = Modifier.size(iconSize),
                             tint = iconButtonColor,
                         )
@@ -476,7 +490,8 @@ fun Queue(
                         ) {
                             Icon(
                                 painter = painterResource(id = R.drawable.bedtime),
-                                contentDescription = null,
+                                // The visible text shows only the remaining time while the timer runs.
+                                contentDescription = if (sleepTimerEnabled) stringResource(R.string.sleep_timer) else null,
                                 modifier = Modifier.size(20.dp),
                                 tint = TextBackgroundColor,
                             )
@@ -866,7 +881,7 @@ fun Queue(
                                                 ) {
                                                     Icon(
                                                         painter = painterResource(R.drawable.more_vert),
-                                                        contentDescription = null,
+                                                        contentDescription = stringResource(R.string.more_options),
                                                     )
                                                 }
                                             }
@@ -877,7 +892,7 @@ fun Queue(
                                                 ) {
                                                     Icon(
                                                         painter = painterResource(R.drawable.drag_handle),
-                                                        contentDescription = null,
+                                                        contentDescription = stringResource(R.string.drag_to_reorder),
                                                     )
                                                 }
                                             }
@@ -930,12 +945,16 @@ fun Queue(
                             }
                         }
 
-                        if (locked) {
+                        if (locked && !swipeToRemoveWhenLocked) {
                             content()
                         } else {
                             SwipeToDismissBox(
                                 state = dismissBoxState,
                                 backgroundContent = {},
+                                // While locked only the opt-in swipe toward the start edge removes a song
+                                enableDismissFromStartToEnd = !locked,
+                                enableDismissFromEndToStart = true,
+                                gesturesEnabled = !(locked && inSelectMode),
                             ) {
                                 content()
                             }
@@ -979,7 +998,7 @@ fun Queue(
                                         ) {
                                             Icon(
                                                 painter = painterResource(R.drawable.playlist_play),
-                                                contentDescription = null,
+                                                contentDescription = stringResource(R.string.play_next),
                                             )
                                         }
                                         IconButton(
@@ -992,7 +1011,7 @@ fun Queue(
                                         ) {
                                             Icon(
                                                 painter = painterResource(R.drawable.queue_music),
-                                                contentDescription = null,
+                                                contentDescription = stringResource(R.string.add_to_queue),
                                             )
                                         }
                                     }
@@ -1074,7 +1093,7 @@ fun Queue(
                         ) {
                             Icon(
                                 painter = painterResource(if (locked) R.drawable.lock else R.drawable.lock_open),
-                                contentDescription = null,
+                                contentDescription = stringResource(if (locked) R.string.unlock_queue else R.string.lock_queue),
                             )
                         }
                     }
@@ -1128,7 +1147,7 @@ fun Queue(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.close),
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.close),
                         )
                     }
                     Text(
@@ -1163,7 +1182,7 @@ fun Queue(
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.more_vert),
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.more_options),
                             tint = LocalContentColor.current,
                         )
                     }
@@ -1220,14 +1239,16 @@ fun Queue(
                 val finalAlpha = if (!isListenTogetherGuest) baseAlpha else 0.3f
                 Icon(
                     painter = painterResource(R.drawable.shuffle),
-                    contentDescription = null,
+                    contentDescription =
+                        stringResource(if (shuffleModeEnabled) R.string.action_shuffle_on else R.string.action_shuffle_off),
                     modifier = Modifier.alpha(finalAlpha),
                 )
             }
 
             Icon(
                 painter = painterResource(R.drawable.expand_more),
-                contentDescription = null,
+                // Labels the surrounding clickable bar, which collapses the queue.
+                contentDescription = stringResource(R.string.close_queue),
                 modifier = Modifier.align(Alignment.Center),
             )
 
@@ -1247,7 +1268,7 @@ fun Queue(
                                 else -> throw IllegalStateException()
                             },
                         ),
-                    contentDescription = null,
+                    contentDescription = repeatModeDescription(repeatMode),
                     modifier = Modifier.alpha(finalAlpha),
                 )
             }
@@ -1269,11 +1290,26 @@ fun Queue(
 }
 
 @Composable
+internal fun repeatModeDescription(repeatMode: Int): String =
+    stringResource(
+        when (repeatMode) {
+            Player.REPEAT_MODE_ONE -> R.string.repeat_mode_one
+            Player.REPEAT_MODE_ALL -> R.string.repeat_mode_all
+            else -> R.string.repeat_mode_off
+        },
+    )
+
+/**
+ * @param isToggle exposes the button to accessibility services as an on/off switch reflecting [isActive].
+ */
+@Composable
 private fun PlayerQueueButton(
     icon: Int,
+    contentDescription: String,
     onClick: () -> Unit,
     isActive: Boolean,
     enabled: Boolean = true,
+    isToggle: Boolean = false,
     shape: RoundedCornerShape,
     modifier: Modifier = Modifier,
     text: String? = null,
@@ -1283,10 +1319,26 @@ private fun PlayerQueueButton(
     textBackgroundColor: Color,
     playerBackground: PlayerBackgroundStyle,
 ) {
+    val interactionModifier =
+        if (isToggle) {
+            Modifier.toggleable(
+                value = isActive,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = { onClick() },
+            )
+        } else {
+            Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        }
     val buttonModifier =
         Modifier
             .clip(shape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(interactionModifier)
+            .semantics {
+                this.contentDescription = contentDescription
+                // The visible text (e.g. sleep timer countdown) is otherwise hidden by the content description.
+                if (text != null) stateDescription = text
+            }
 
     val alphaFactor = if (enabled) 1f else 0.35f
 

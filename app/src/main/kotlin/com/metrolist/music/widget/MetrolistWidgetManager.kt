@@ -399,37 +399,35 @@ class MetrolistWidgetManager @Inject constructor(
     }
 
     private val playPauseIntent: PendingIntent by lazy {
-        broadcastIntent(1, MusicWidgetReceiver::class.java, MusicWidgetReceiver.ACTION_PLAY_PAUSE)
+        broadcastIntent(1, MusicWidgetReceiver.ACTION_PLAY_PAUSE)
     }
 
     private val likeIntent: PendingIntent by lazy {
-        broadcastIntent(2, MusicWidgetReceiver::class.java, MusicWidgetReceiver.ACTION_LIKE)
+        broadcastIntent(2, MusicWidgetReceiver.ACTION_LIKE)
     }
 
     private val turntablePlayPauseIntent: PendingIntent by lazy {
         broadcastIntent(
             3,
-            TurntableWidgetReceiver::class.java,
             TurntableWidgetReceiver.ACTION_TURNTABLE_PLAY_PAUSE
         )
     }
 
     private val turntableNextIntent: PendingIntent by lazy {
-        broadcastIntent(4, TurntableWidgetReceiver::class.java, TurntableWidgetReceiver.ACTION_TURNTABLE_NEXT)
+        broadcastIntent(4, TurntableWidgetReceiver.ACTION_TURNTABLE_NEXT)
     }
 
-    private fun broadcastIntent(requestCode: Int, receiver: Class<*>, actionName: String): PendingIntent =
+    private fun broadcastIntent(requestCode: Int, actionName: String): PendingIntent =
         PendingIntent.getBroadcast(
             context,
             requestCode,
-            Intent(context, receiver).apply { action = actionName },
+            Intent(context, WidgetActionReceiver::class.java).apply { action = actionName },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
     private val turntablePreviousIntent: PendingIntent by lazy {
         broadcastIntent(
             5,
-            TurntableWidgetReceiver::class.java,
             TurntableWidgetReceiver.ACTION_TURNTABLE_PREVIOUS
         )
     }

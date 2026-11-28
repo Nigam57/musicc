@@ -1,6 +1,7 @@
 package com.metrolist.music.playback
 
 import com.metrolist.music.db.entities.Song
+import java.text.Normalizer
 
 object VoiceSearchMatcher {
     const val STRONG_MATCH_THRESHOLD = 0.60
@@ -13,7 +14,7 @@ object VoiceSearchMatcher {
     )
 
     fun rankAll(query: String, candidates: List<Song>): List<ScoredSong> {
-        val queryLower = query.lowercase().trim()
+        val queryLower = normalizedLowercase(query).trim()
         val queryTokens = tokenize(queryLower)
         if (queryTokens.isEmpty()) return emptyList()
 
@@ -35,7 +36,7 @@ object VoiceSearchMatcher {
         queryTokens: Set<String>,
         isTooGeneric: Boolean,
     ): Double {
-        val title = song.title.lowercase().trim()
+        val title = normalizedLowercase(song.title).trim()
         val titleTokens = tokenize(title)
 
         if (titleTokens == queryTokens || title == queryLower) return 1.0
@@ -52,7 +53,7 @@ object VoiceSearchMatcher {
     private fun stripArtistTokens(queryTokens: Set<String>, song: Song): Set<String> {
         val remaining = queryTokens.toMutableSet()
         song.artists.forEach { artist ->
-            val artistTokens = tokenize(artist.name.lowercase())
+            val artistTokens = tokenize(artist.name)
             remaining.removeIf { queryToken ->
                 if (queryToken.length < 4) artistTokens.contains(queryToken)
                 else artistTokens.any { artistToken -> jaroWinkler(queryToken, artistToken) >= 0.85 }
@@ -81,8 +82,11 @@ object VoiceSearchMatcher {
     }
 
 
+    // Keep decomposed accents from being split off as punctuation.
+    private fun normalizedLowercase(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFC).lowercase()
+
     internal fun tokenize(text: String): Set<String> =
-        PUNCTUATION_REGEX.replace(text.lowercase(), " ")
+        PUNCTUATION_REGEX.replace(normalizedLowercase(text), " ")
             .split(" ")
             .filter { it.isNotBlank() }
             .toSet()

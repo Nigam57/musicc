@@ -45,6 +45,7 @@ import com.metrolist.music.utils.SpotifyHashSync
 import com.metrolist.music.utils.SpotifyTokenManager
 import com.metrolist.music.utils.InnerTubeXPlayer
 import com.metrolist.music.utils.dataStore
+import com.metrolist.music.utils.get
 import com.metrolist.music.utils.installPreferencesSnapshotCollector
 import com.metrolist.music.utils.reportException
 import dagger.hilt.android.HiltAndroidApp
@@ -54,7 +55,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import timber.log.Timber
@@ -109,7 +109,11 @@ class App :
         // Initialize cipher deobfuscator for WEB_REMIX streaming
         InnerTubeXPlayer.initialize(this)
 
-        Timber.plant(Timber.DebugTree())
+        // Debug builds only: release builds must not write app logs (which can include
+        // account identifiers and request details) to the shared system log.
+        if (BuildConfig.DEBUG) {
+            Timber.plant(Timber.DebugTree())
+        }
 
         // Start mirroring DataStore into an in-memory snapshot so subsequent synchronous
         // `dataStore.get(...)` calls (used in Composables and Service lifecycle) don't
@@ -316,10 +320,9 @@ class App :
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        val cacheSize =
-            runBlocking {
-                dataStore.data.map { it[MaxImageCacheSizeKey] ?: 512 }.first()
-            }
+        // Served from the in-memory preferences snapshot once it is loaded, so creating the
+        // image loader no longer blocks the main thread on a DataStore read.
+        val cacheSize = dataStore.get(MaxImageCacheSizeKey, 512)
         return ImageLoader
             .Builder(this)
             .apply {
@@ -381,13 +384,13 @@ class App :
                 settings.remove(AccountChannelHandleKey)
             }
             Timber.d("forgetAccount: DataStore preferences cleared")
+            com.metrolist.music.utils.LikedSyncStore.clear(context, com.metrolist.music.utils.LikedSyncService.YOUTUBE)
 
             // Immediately clear YouTube object's auth state
             Timber.d("forgetAccount: Clearing YouTube object auth state")
             Timber.d(
-                "forgetAccount: Before - cookie=${YouTube.cookie?.take(
-                    50,
-                )}, visitorData=${YouTube.visitorData?.take(20)}, dataSyncId=${YouTube.dataSyncId?.take(20)}",
+                "forgetAccount: Before - cookie set=${YouTube.cookie != null}, " +
+                    "visitorData set=${YouTube.visitorData != null}, dataSyncId set=${YouTube.dataSyncId != null}",
             )
             YouTube.cookie = null
             YouTube.visitorData = null

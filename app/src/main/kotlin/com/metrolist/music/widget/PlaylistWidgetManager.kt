@@ -17,6 +17,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
@@ -99,7 +100,7 @@ class PlaylistWidgetManager @Inject constructor(
         appWidgetId: Int,
         options: Bundle,
     ) {
-        val appWidgetManager = AppWidgetManager.getInstance(context)
+        val appWidgetManager = AppWidgetManager.getInstance(context) ?: return
         val state = lastWidgetState
         val albumArt = getCachedAlbumArt(state.artworkUri)
         val quickPicks = buildQuickPicks()
@@ -149,7 +150,7 @@ class PlaylistWidgetManager @Inject constructor(
             currentPosition = currentPosition,
         )
 
-        val appWidgetManager = AppWidgetManager.getInstance(context)
+        val appWidgetManager = AppWidgetManager.getInstance(context) ?: return
         val componentName = ComponentName(context, PlaylistWidgetReceiver::class.java)
         val widgetIds = appWidgetManager.getAppWidgetIds(componentName)
         if (widgetIds.isEmpty()) return
@@ -404,8 +405,10 @@ class PlaylistWidgetManager @Inject constructor(
                         ),
                     )
                 } else {
+                    // A Speed Dial pin may use YouTube's VL browse wrapper while the saved playlist is unwrapped.
+                    val pinnedId = item.id.removePrefix("VL")
                     val saved = savedPlaylists.firstOrNull {
-                        it.playlist.browseId == item.id || it.playlist.id == item.id
+                        it.playlist.browseId?.removePrefix("VL") == pinnedId || it.playlist.id == item.id
                     }
                     if (saved != null) {
                         add(saved.toQuickPick())
@@ -631,8 +634,15 @@ class PlaylistWidgetManager @Inject constructor(
     }
 
     private fun getPlayTargetIntent(item: QuickPick): PendingIntent {
-        val intent = Intent(context, PlaylistWidgetReceiver::class.java).apply {
+        val intent = Intent(context, WidgetActionReceiver::class.java).apply {
             action = PlaylistWidgetReceiver.ACTION_PLAY_TARGET
+            // PendingIntents ignore extras when matching, so make each target a distinct intent.
+            data = Uri.Builder()
+                .scheme("metrolist-widget")
+                .authority("playlist-target")
+                .appendPath(item.targetType)
+                .appendPath(item.targetId)
+                .build()
             putExtra(PlaylistWidgetReceiver.EXTRA_TARGET_TYPE, item.targetType)
             putExtra(PlaylistWidgetReceiver.EXTRA_TARGET_ID, item.targetId)
             putExtra(PlaylistWidgetReceiver.EXTRA_TARGET_TITLE, item.title)
@@ -649,7 +659,7 @@ class PlaylistWidgetManager @Inject constructor(
         action: String,
         requestCode: Int,
     ): PendingIntent {
-        val intent = Intent(context, MusicWidgetReceiver::class.java).apply {
+        val intent = Intent(context, WidgetActionReceiver::class.java).apply {
             this.action = action
         }
         return PendingIntent.getBroadcast(

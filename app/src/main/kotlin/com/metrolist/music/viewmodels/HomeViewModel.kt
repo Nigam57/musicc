@@ -94,6 +94,28 @@ data class CommunityPlaylistItem(
     val songs: List<SongItem>
 )
 
+private const val SPEED_DIAL_SIZE = 27
+
+/**
+ * Speed dial contents in priority order: the user's pinned items first, then listening
+ * history, quick picks and finally Home recommendations, so a sparse grid is still filled.
+ */
+internal fun buildSpeedDialItems(
+    pinned: List<YTItem>,
+    keepListening: List<YTItem>,
+    quickPicks: List<YTItem>,
+    home: List<YTItem>,
+    shuffleSeed: Long? = null,
+): List<YTItem> {
+    val recommendations = (keepListening + quickPicks + home).distinctBy { it.id }
+    // Shuffle before the size limit so a refresh can surface items that were cut off before;
+    // pinned items are never part of the shuffle and stay first, in order.
+    val ordered = if (shuffleSeed != null) recommendations.shuffled(Random(shuffleSeed)) else recommendations
+    return (pinned + ordered)
+        .distinctBy { it.id }
+        .take(SPEED_DIAL_SIZE)
+}
+
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     @ApplicationContext val context: Context,
@@ -134,23 +156,21 @@ class HomeViewModel @Inject constructor(
         database.speedDialDao.getAll()
             .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
+    // Null until the first manual refresh; a fixed seed keeps pinning/unpinning from reshuffling the grid.
+    private val speedDialShuffleSeed = MutableStateFlow<Long?>(null)
+
     val speedDialItems: StateFlow<List<YTItem>> =
         combine(
             database.speedDialDao.getAll(),
             keepListening,
-            quickPicks
-        ) { pinned, keepListening, quick ->
-            val pinnedItems = pinned.map { it.toYTItem() }
-            val filled = pinnedItems.toMutableList()
-            val targetSize = 27
-
-            if (filled.size < targetSize) {
-                // Keep Listening (History/Heavy Rotation)
-                keepListening?.let { k ->
-                    val needed = targetSize - filled.size
-                    val available = k.filter { item ->
-                        filled.none { p -> p.id == item.id }
-                    }.mapNotNull { item ->
+            quickPicks,
+            homePage,
+            speedDialShuffleSeed,
+        ) { pinned, keepListening, quick, home, shuffleSeed ->
+            buildSpeedDialItems(
+                pinned = pinned.map { it.toYTItem() },
+                keepListening =
+                    keepListening.orEmpty().mapNotNull { item ->
                         when (item) {
                             is Song -> SongItem(
                                 id = item.id,
@@ -169,18 +189,9 @@ class HomeViewModel @Inject constructor(
                             )
                             else -> null
                         }
-                    }
-                    filled.addAll(available.take(needed))
-                }
-            }
-
-            if (filled.size < targetSize) {
-                // Quick Picks
-                quick?.let { q ->
-                    val needed = targetSize - filled.size
-                    val available = q.filter { song ->
-                        filled.none { p -> p.id == song.id }
-                    }.map { song ->
+                    },
+                quickPicks =
+                    quick.orEmpty().map { song ->
                         SongItem(
                             id = song.id,
                             title = song.title,
@@ -188,12 +199,10 @@ class HomeViewModel @Inject constructor(
                             thumbnail = song.thumbnailUrl ?: "",
                             explicit = false
                         )
-                    }
-                    filled.addAll(available.take(needed))
-                }
-            }
-            
-            filled.take(targetSize)
+                    },
+                home = home?.sections.orEmpty().flatMap { it.items },
+                shuffleSeed = shuffleSeed,
+            )
         }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     suspend fun getRandomItem(): YTItem? {
@@ -618,6 +627,7 @@ class HomeViewModel @Inject constructor(
             spotifyHomeSections.value = null
 
             YouTube.home().onSuccess { page ->
+                consumedHomeContinuations.clear()
                 homePage.value = page.copy(
                     sections = page.sections.mapNotNull { section ->
                         val filteredItems = section.items.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
@@ -798,8 +808,11 @@ class HomeViewModel @Inject constructor(
         )
 
     private val _isLoadingMore = MutableStateFlow(false)
+    // Home continuation tokens already requested; YouTube can echo a token back and loop the feed.
+    private val consumedHomeContinuations = mutableSetOf<String>()
+
     fun loadMoreYouTubeItems(continuation: String?) {
-        if (continuation == null || _isLoadingMore.value) return
+        if (continuation == null || _isLoadingMore.value || continuation in consumedHomeContinuations) return
         val hideExplicit = context.dataStore.get(HideExplicitKey, false)
         val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
         val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
@@ -811,8 +824,10 @@ class HomeViewModel @Inject constructor(
                 return@launch
             }
 
+            consumedHomeContinuations += continuation
             homePage.value = nextSections.copy(
                 chips = homePage.value?.chips,
+                continuation = nextSections.continuation?.takeUnless { it in consumedHomeContinuations },
                 sections = (homePage.value?.sections.orEmpty() + nextSections.sections).mapNotNull { section ->
                     val filteredItems = section.items.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
                     if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
@@ -838,6 +853,7 @@ class HomeViewModel @Inject constructor(
             val hideExplicit = context.dataStore.get(HideExplicitKey, false)
             val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
             val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
+            consumedHomeContinuations.clear()
             val nextSections = YouTube.home(params = chip.endpoint?.params).getOrNull() ?: return@launch
 
             homePage.value = nextSections.copy(
@@ -899,6 +915,7 @@ class HomeViewModel @Inject constructor(
     fun refresh() {
         if (isRefreshing.value) return
         isRefreshing.value = true
+        speedDialShuffleSeed.value = Random.nextLong()
         viewModelScope.launch(Dispatchers.IO) {
             // If a chip is selected, reload the chip's content instead of the default home
             val currentChip = selectedChip.value

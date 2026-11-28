@@ -610,6 +610,8 @@ fun AppearanceSettings(
                     NavigationTab.HOME -> stringResource(R.string.home)
                     NavigationTab.SEARCH -> stringResource(R.string.search)
                     NavigationTab.LIBRARY -> stringResource(R.string.filter_library)
+                    NavigationTab.DOWNLOADS -> stringResource(R.string.offline)
+                    NavigationTab.PODCASTS -> stringResource(R.string.filter_podcasts)
                 }
             },
         )
@@ -1580,6 +1582,8 @@ fun AppearanceSettings(
                                     NavigationTab.HOME -> stringResource(R.string.home)
                                     NavigationTab.SEARCH -> stringResource(R.string.search)
                                     NavigationTab.LIBRARY -> stringResource(R.string.filter_library)
+                                    NavigationTab.DOWNLOADS -> stringResource(R.string.offline)
+                                    NavigationTab.PODCASTS -> stringResource(R.string.filter_podcasts)
                                 },
                             )
                         },
@@ -1668,7 +1672,7 @@ fun AppearanceSettings(
                     ),
                                         Material3SettingsItem(
                         icon = painterResource(R.drawable.arrow_upward),
-                        title = { Text("Shifting bottom navigation") },
+                        title = { Text(stringResource(R.string.pref_shifting_bottom_nav_title)) },
                         trailingContent = {
                             Switch(
                                 checked = shiftingNav,
@@ -1689,8 +1693,8 @@ fun AppearanceSettings(
                     ),
                     Material3SettingsItem(
                         icon = painterResource(R.drawable.arrow_upward),
-                        title = { Text("Glass bottom navigation") },
-                        description = { Text("Requires Android 12+") },
+                        title = { Text(stringResource(R.string.pref_glass_bottom_nav_title)) },
+                        description = { Text(stringResource(R.string.pref_glass_bottom_nav_summary)) },
                         trailingContent = {
                             Switch(
                                 checked = glassNav,
@@ -1918,6 +1922,8 @@ enum class NavigationTab {
     HOME,
     SEARCH,
     LIBRARY,
+    DOWNLOADS,
+    PODCASTS,
 }
 
 enum class LyricsPosition {

@@ -282,6 +282,15 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+
+        <!--
+            Handles widget button clicks and refresh requests. Not exported, so only this app
+            can trigger them; the widget providers below are exported for APPWIDGET_* only.
+        -->
+        <receiver
+            android:name=".widget.WidgetActionReceiver"
+            android:exported="false" />
+
         <!-- Music Widget -->
         <receiver
             android:name=".widget.MusicWidgetReceiver"
@@ -289,9 +298,6 @@
             android:label="@string/widget_music_player">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.metrolist.music.widget.PLAY_PAUSE" />
-                <action android:name="com.metrolist.music.widget.LIKE" />
-                <action android:name="com.metrolist.music.widget.UPDATE_WIDGET" />
             </intent-filter>
 
             <meta-data
@@ -306,14 +312,25 @@
             android:label="@string/widget_turntable">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.metrolist.music.widget.TURNTABLE_PLAY_PAUSE" />
-                <action android:name="com.metrolist.music.widget.TURNTABLE_LIKE" />
-                <action android:name="com.metrolist.music.widget.UPDATE_TURNTABLE_WIDGET" />
             </intent-filter>
 
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/turntable_widget_info" />
+        </receiver>
+
+        <!-- Playlist Widget -->
+        <receiver
+            android:name=".widget.PlaylistWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_playlists">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/playlist_widget_info" />
         </receiver>
 
         <!-- Google Cast Options Provider -->
@@ -328,9 +345,6 @@
             android:label="@string/widget_recognizer_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.metrolist.music.widget.recognizer.TAP_MIC" />
-                <action android:name="com.metrolist.music.widget.recognizer.UPDATE" />
-                <action android:name="com.metrolist.music.widget.recognizer.RESET" />
             </intent-filter>
 
             <meta-data

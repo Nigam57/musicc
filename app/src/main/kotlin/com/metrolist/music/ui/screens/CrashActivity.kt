@@ -5,8 +5,11 @@
 
 package com.metrolist.music.ui.screens
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,14 +23,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -57,6 +63,7 @@ class CrashActivity : ComponentActivity() {
         enableEdgeToEdge()
         
         val crashLog = intent.getStringExtra(CrashHandler.EXTRA_CRASH_LOG) ?: getString(R.string.crash_no_log)
+        val issueUrl = intent.getStringExtra(CrashHandler.EXTRA_ISSUE_URL)
         
         setContent {
             val darkTheme = isSystemInDarkTheme()
@@ -64,12 +71,21 @@ class CrashActivity : ComponentActivity() {
                 CrashScreen(
                     crashLog = crashLog,
                     onClose = { finishAffinity() },
-                    onShare = { shareCrashLog(crashLog) }
+                    onShare = { shareCrashLog(crashLog) },
+                    onReportOnGitHub = issueUrl?.let { url -> { openIssuePage(url) } }
                 )
             }
         }
     }
     
+    private fun openIssuePage(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, R.string.crash_report_no_browser, Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun shareCrashLog(crashLog: String) {
         try {
             // Create crash log file
@@ -111,7 +127,8 @@ class CrashActivity : ComponentActivity() {
 fun CrashScreen(
     crashLog: String,
     onClose: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onReportOnGitHub: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     
@@ -167,7 +184,29 @@ fun CrashScreen(
             )
             
             Spacer(modifier = Modifier.height(16.dp))
-            
+
+            if (onReportOnGitHub != null) {
+                OutlinedButton(
+                    onClick = onReportOnGitHub,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.github),
+                        contentDescription = null,
+                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                    )
+                    Spacer(modifier = Modifier.size(ButtonDefaults.IconSpacing))
+                    Text(stringResource(R.string.crash_report_on_github))
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.crash_report_on_github_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
             // Crash log container
             Box(
                 modifier = Modifier

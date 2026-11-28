@@ -48,6 +48,7 @@ import com.metrolist.music.extensions.matchesNormalizedQuery
 import com.metrolist.music.extensions.normalizeForSearch
 import com.metrolist.music.extensions.toEnum
 import com.metrolist.music.playback.DownloadUtil
+import com.metrolist.music.utils.ArtistNameAliases
 import com.metrolist.music.utils.PodcastRefreshTrigger
 import com.metrolist.music.utils.SyncUtils
 import com.metrolist.music.utils.dataStore
@@ -157,10 +158,25 @@ constructor(
                 )
             }.distinctUntilChanged()
             .flatMapLatest { (filter, sortType, descending) ->
-                when (filter) {
-                    ArtistFilter.LIKED -> database.artistsBookmarked(sortType, descending)
-                    ArtistFilter.LIBRARY -> database.artists(sortType, descending)
-                    ArtistFilter.SPOTIFY -> database.artistsSpotify(sortType, descending)
+                val artists =
+                    when (filter) {
+                        ArtistFilter.LIKED -> database.artistsBookmarked(sortType, descending)
+                        ArtistFilter.LIBRARY -> database.artists(sortType, descending)
+                        ArtistFilter.SPOTIFY -> database.artistsSpotify(sortType, descending)
+                    }
+                if (sortType == ArtistSortType.NAME) {
+                    // The DAO sorts by the stored name; users see (and expect order by) their custom alias.
+                    artists.combine(ArtistNameAliases.aliases) { list, aliases ->
+                        val byDisplayName =
+                            list.sortedWith(
+                                compareBy<com.metrolist.music.db.entities.Artist, String>(String.CASE_INSENSITIVE_ORDER) {
+                                    ArtistNameAliases.resolve(aliases, it.artist.id, it.artist.name)
+                                },
+                            )
+                        if (descending) byDisplayName.reversed() else byDisplayName
+                    }
+                } else {
+                    artists
                 }
             }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 

@@ -61,10 +61,9 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
-          # Without these the in-app crash/ANR reporter silently disables itself
-          # (CrashReporter.isEnabledSafe), so tester builds report nothing.
-          CRASH_REPORT_TOKEN: ${{ secrets.CRASH_REPORT_TOKEN }}
-          CRASH_REPORT_REPO: ${{ vars.CRASH_REPORT_REPO || 'Nigam57/Neuma' }}
+          # Release APKs never embed a crash-report token (it could be extracted);
+          # the repo is only used to pre-fill the manual "new issue" link.
+          CRASH_REPORT_REPO: ${{ vars.CRASH_REPORT_REPO || 'Nigam57/musicc' }}
 
       - name: Sign APK
         uses: ilharp/sign-android-release@v2.0.0
@@ -141,10 +140,9 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
-          # Without these the in-app crash/ANR reporter silently disables itself
-          # (CrashReporter.isEnabledSafe), so tester builds report nothing.
-          CRASH_REPORT_TOKEN: ${{ secrets.CRASH_REPORT_TOKEN }}
-          CRASH_REPORT_REPO: ${{ vars.CRASH_REPORT_REPO || 'Nigam57/Neuma' }}
+          # No crash-report token: these debug APKs are uploaded as public artifacts, so a token in
+          # them could be extracted. Crash reports go through the in-app "Report on GitHub" link.
+          CRASH_REPORT_REPO: ${{ vars.CRASH_REPORT_REPO || 'Nigam57/musicc' }}
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v6

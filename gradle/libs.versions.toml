@@ -31,9 +31,10 @@ junit = "4.13.2"
 timber = "5.0.1"
 materialKolor = "5.0.0"
 kuromojiIpadic = "0.9.0"
-innertubex = "v0.5.2"
+innertubex = "v0.7.4"
 tinypinyin = "2.0.3"
 protobuf = "4.36.0"
+kaml = "0.104.0"
 
 [libraries]
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
@@ -94,6 +95,7 @@ ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 ktor-serialization-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
 
 json = { module = "org.json:json", version.ref = "json" }
+kaml = { module = "com.charleskorn.kaml:kaml", version.ref = "kaml" }
 
 desugaring = { module = "com.android.tools:desugar_jdk_libs_nio", version.ref = "desugaring" }
 

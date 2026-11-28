@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -111,6 +112,7 @@ fun LoginScreen(
     val coroutineScope = rememberCoroutineScope()
     val jsInterface = remember { LoginJsInterface() }
     var loginStage by remember { mutableStateOf(LoginStage.Authenticating) }
+    var onYouTubeMusic by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var accounts by remember { mutableStateOf<List<YouTubeAccount>>(emptyList()) }
     var selectedAccount by remember { mutableStateOf<YouTubeAccount?>(null) }
@@ -337,6 +339,16 @@ fun LoginScreen(
                                     handleAuthenticatedPage()
                                 }
                             }
+
+                            override fun doUpdateVisitedHistory(
+                                view: WebView,
+                                url: String?,
+                                isReload: Boolean,
+                            ) {
+                                super.doUpdateVisitedHistory(view, url, isReload)
+                                onYouTubeMusic =
+                                    url?.let(Uri::parse)?.let { it.scheme == "https" && it.host == "music.youtube.com" } == true
+                            }
                         }
                     settings.apply {
                         javaScriptEnabled = true
@@ -382,6 +394,14 @@ fun LoginScreen(
                         painterResource(R.drawable.arrow_back),
                         contentDescription = null,
                     )
+                }
+            },
+            actions = {
+                // Single-page navigation into YouTube Music may never report a page load, so let the user finish sign-in.
+                if (loginStage == LoginStage.Authenticating && onYouTubeMusic && errorMessage == null) {
+                    TextButton(onClick = ::handleAuthenticatedPage) {
+                        Text(stringResource(R.string.continue_action))
+                    }
                 }
             },
         )

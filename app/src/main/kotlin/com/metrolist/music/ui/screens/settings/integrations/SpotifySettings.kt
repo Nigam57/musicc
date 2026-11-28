@@ -156,6 +156,9 @@ fun SpotifySettings(
             trailingContent = {
                 if (isLoggedIn) {
                     OutlinedButton(onClick = {
+                        // The in-memory token is what isAuthenticated() checks; without
+                        // clearing it the rest of the app keeps treating the user as logged in.
+                        Spotify.accessToken = null
                         spotifyAccessToken = ""
                         spotifySpDc = ""
                         spotifySpKey = ""

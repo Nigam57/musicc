@@ -514,11 +514,11 @@ class BackupRestoreViewModel @Inject constructor(
         val csvState: CsvImportState
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                val lines = stream.bufferedReader().readLines()
-                val rowsToPreview = lines.take(6).map { parseCsvLine(it) }
+                val (lines, delimiter) = csvRecords(stream.bufferedReader().readLines())
+                val rowsToPreview = lines.take(6).map { parseCsvLine(it, delimiter) }
                 previewRows.addAll(rowsToPreview)
 
-                val hasHeader = lines.isNotEmpty() && lines[0].contains(",")
+                val hasHeader = lines.isNotEmpty() && lines[0].contains(delimiter)
                 csvState = CsvImportState(
                     previewRows = previewRows,
                     hasHeader = hasHeader,
@@ -544,12 +544,12 @@ class BackupRestoreViewModel @Inject constructor(
 
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                val lines = stream.bufferedReader().readLines()
+                val (lines, delimiter) = csvRecords(stream.bufferedReader().readLines())
                 val startIndex = if (columnMapping.hasHeader) 1 else 0
                 val totalLines = lines.size - startIndex
 
                 lines.drop(startIndex).forEachIndexed { index, line ->
-                    val parts = parseCsvLine(line)
+                    val parts = parseCsvLine(line, delimiter)
 
                     if (parts.isNotEmpty()) {
                         if (columnMapping.artistColumnIndex < parts.size && columnMapping.titleColumnIndex < parts.size) {
@@ -598,7 +598,24 @@ class BackupRestoreViewModel @Inject constructor(
         return importPlaylistFromCsv(context, uri, CsvImportState())
     }
 
-    private fun parseCsvLine(line: String): List<String> {
+    /**
+     * Drops blank lines (Excel and some exporters emit them before the header) and honours a leading
+     * "sep=;" directive. Without a directive, a first line containing tabs but no commas is read as TSV.
+     */
+    private fun csvRecords(rawLines: List<String>): Pair<List<String>, Char> {
+        val nonBlank = rawLines.filter { it.isNotBlank() }
+        val directive =
+            nonBlank.firstOrNull()?.trim()?.takeIf { it.length == 5 && it.startsWith("sep=", ignoreCase = true) }?.get(4)
+        val records = if (directive != null) nonBlank.drop(1) else nonBlank
+        val delimiter =
+            directive ?: if (records.firstOrNull()?.let { ',' !in it && '\t' in it } == true) '\t' else ','
+        return records to delimiter
+    }
+
+    private fun parseCsvLine(
+        line: String,
+        delimiter: Char = ',',
+    ): List<String> {
         val result = mutableListOf<String>()
         var current = StringBuilder()
         var inQuotes = false
@@ -606,7 +623,7 @@ class BackupRestoreViewModel @Inject constructor(
         for (char in line) {
             when {
                 char == '"' -> inQuotes = !inQuotes
-                char == ',' && !inQuotes -> {
+                char == delimiter && !inQuotes -> {
                     result.add(current.toString())
                     current = StringBuilder()
                 }
@@ -625,23 +642,27 @@ class BackupRestoreViewModel @Inject constructor(
 
         runCatching {
             context.applicationContext.contentResolver.openInputStream(uri)?.use { stream ->
-                val lines = stream.bufferedReader().readLines()
-                if (lines.isNotEmpty() && lines.first().startsWith("#EXTM3U")) {
-                    lines.forEachIndexed { _, rawLine ->
-                        if (rawLine.startsWith("#EXTINF:")) {
-                            val artists =
-                                rawLine.substringAfter("#EXTINF:").substringAfter(',').substringBefore(" - ").split(';')
-                            val title = rawLine.substringAfter("#EXTINF:").substringAfter(',').substringAfter(" - ")
+                // The #EXTM3U header is optional; plain track lists from other apps often omit it.
+                stream.bufferedReader().readLines().forEach { rawLine ->
+                    if (rawLine.startsWith("#EXTINF:")) {
+                        val label = rawLine.substringAfter("#EXTINF:").substringAfter(',').trim()
+                        val hasArtist = " - " in label
+                        val artists =
+                            if (hasArtist) {
+                                label.substringBefore(" - ").split(';').map { it.trim() }.filter { it.isNotEmpty() }
+                            } else {
+                                emptyList()
+                            }
+                        val title = if (hasArtist) label.substringAfter(" - ") else label
 
-                            val mockSong = Song(
-                                song = SongEntity(
-                                    id = "",
-                                    title = title,
-                                ),
-                                artists = artists.map { ArtistEntity("", it) },
-                            )
-                            songs.add(mockSong)
-                        }
+                        val mockSong = Song(
+                            song = SongEntity(
+                                id = "",
+                                title = title,
+                            ),
+                            artists = artists.map { ArtistEntity("", it) },
+                        )
+                        songs.add(mockSong)
                     }
                 }
             }

@@ -17,6 +17,7 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.preferencesDataStore
 import com.metrolist.music.extensions.toEnum
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -92,6 +93,12 @@ suspend fun Context.safeDataStoreEdit(
  */
 @Volatile
 private var prefsSnapshot: Preferences? = null
+    set(value) {
+        field = value
+        if (value != null) snapshotLoaded.complete(Unit)
+    }
+
+private val snapshotLoaded = CompletableDeferred<Unit>()
 
 fun installPreferencesSnapshotCollector(
     scope: CoroutineScope,
@@ -101,6 +108,20 @@ fun installPreferencesSnapshotCollector(
         dataStore.data.collect { prefsSnapshot = it }
     }
 }
+
+/** True once the stored preferences have been read from disk at least once. */
+fun isPreferencesSnapshotReady(): Boolean = prefsSnapshot != null
+
+/** Suspends until the stored preferences have been read from disk at least once. */
+suspend fun awaitPreferencesSnapshot() = snapshotLoaded.await()
+
+/**
+ * Stored value for [key] from the in-memory snapshot, or null when the key is unset or the
+ * snapshot is not loaded yet. Lets preference states start at the persisted value instead
+ * of flashing their default for the first frames.
+ */
+@PublishedApi
+internal fun <T> snapshotValueOrNull(key: Preferences.Key<T>): T? = prefsSnapshot?.get(key)
 
 operator fun <T> DataStore<Preferences>.get(key: Preferences.Key<T>): T? {
     prefsSnapshot?.let { return it[key] }
@@ -143,7 +164,7 @@ fun <T> rememberPreference(
             context.dataStore.data
                 .map { it[key] ?: defaultValue }
                 .distinctUntilChanged()
-        }.collectAsStateWithLifecycle(defaultValue)
+        }.collectAsStateWithLifecycle(remember { snapshotValueOrNull(key) ?: defaultValue })
 
     return remember {
         object : MutableState<T> {
@@ -178,7 +199,9 @@ inline fun <reified T : Enum<T>> rememberEnumPreference(
             context.dataStore.data
                 .map { it[key].toEnum(defaultValue = defaultValue) }
                 .distinctUntilChanged()
-        }.collectAsStateWithLifecycle(defaultValue)
+        }.collectAsStateWithLifecycle(
+            remember { snapshotValueOrNull(key).toEnum(defaultValue = defaultValue) },
+        )
 
     return remember {
         object : MutableState<T> {

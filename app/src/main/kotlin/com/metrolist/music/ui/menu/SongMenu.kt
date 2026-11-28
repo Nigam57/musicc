@@ -97,6 +97,7 @@ import com.metrolist.music.ui.component.TextFieldDialog
 import com.metrolist.music.ui.component.YouTubeMatchDialog
 import com.metrolist.music.ui.utils.ShowMediaInfo
 import com.metrolist.music.utils.rememberPreference
+import com.metrolist.music.utils.songShareUrl
 import com.metrolist.music.viewmodels.CachePlaylistViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -612,7 +613,7 @@ fun SongMenu(
                                     Intent().apply {
                                         action = Intent.ACTION_SEND
                                         type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, "https://music.youtube.com/watch?v=${song.id}")
+                                        putExtra(Intent.EXTRA_TEXT, context.songShareUrl(song.id, song.song.isEpisode))
                                     }
                                 context.startActivity(Intent.createChooser(intent, null))
                             },

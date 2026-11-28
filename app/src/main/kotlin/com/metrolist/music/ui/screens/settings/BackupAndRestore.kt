@@ -201,7 +201,9 @@ fun BackupAndRestore(
                         title = { Text(stringResource(R.string.import_online)) },
                         icon = painterResource(R.drawable.playlist_add),
                         onClick = {
-                            importM3uLauncherOnline.launch(arrayOf("audio/*"))
+                            importM3uLauncherOnline.launch(
+                                arrayOf("audio/*", "application/x-mpegurl", "application/vnd.apple.mpegurl", "text/plain"),
+                            )
                         },
                     ),
                     Material3SettingsItem(

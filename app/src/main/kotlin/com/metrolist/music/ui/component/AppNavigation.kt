@@ -17,8 +17,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.interaction.PressInteraction
@@ -54,8 +61,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import coil3.compose.AsyncImage
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.platform.LocalContext
+import coil3.request.ImageRequest
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.WindowInsets
@@ -64,7 +72,47 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxHeight
 import com.metrolist.music.LocalPlayerConnection
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.mutableStateOf
+
+private val ShiftingPillHeight = 72.dp
+private val ShiftingPillSlimHeight = 56.dp
+private val ShiftingTabGap = 8.dp
+private val ShiftingTabCollapsedWidth = 56.dp
+private val ShiftingTabIconSize = 24.dp
+private const val GlassBackdropDecodeSizePx = 24
+
+/**
+ * Soft wash of the current artwork behind the floating navigation pill. The artwork is decoded
+ * at a few pixels and stretched, which reads as a heavy blur without a per-frame blur effect
+ * and therefore also works below Android 12. Kept in its own composable so the player metadata
+ * is only observed while the glass style is enabled.
+ */
+@Composable
+private fun GlassNavigationBackdrop(scrimColor: Color) {
+    val playerConnection = LocalPlayerConnection.current ?: return
+    val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val thumbnailUrl = mediaMetadata?.thumbnailUrl ?: return
+    val context = LocalContext.current
+    val request = remember(thumbnailUrl) {
+        ImageRequest.Builder(context)
+            .data(thumbnailUrl)
+            .size(GlassBackdropDecodeSizePx)
+            .build()
+    }
+
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        filterQuality = FilterQuality.Low,
+        modifier = Modifier.fillMaxSize()
+    )
+    // Tinted with the bar colour so icons keep their contrast in both light and dark themes.
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(scrimColor)
+    )
+}
 
 @Stable
 private fun isRouteSelected(currentRoute: String?, screenRoute: String, navigationItems: List<Screens>): Boolean {
@@ -181,15 +229,15 @@ fun AppNavigationBar(
     val viewConfiguration = LocalViewConfiguration.current
     val density = LocalDensity.current
     
-    val playerConnection = LocalPlayerConnection.current
-    val mediaMetadata by playerConnection?.mediaMetadata?.collectAsState(initial = null) ?: remember { mutableStateOf(null) }
-
     if (shiftingNav) {
         val containerColor = if (glassNav) baseContainerColor.copy(alpha = 0.55f) else baseContainerColor
         val activeBackgroundColor = MaterialTheme.colorScheme.primaryContainer
         val activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer
 
         val bottomPadding = with(density) { WindowInsets.systemBars.getBottom(this).toDp() }
+        // The slim bar reserves 64dp above the system inset, so the pill has to shrink with it.
+        val pillHeight = if (slimNav) ShiftingPillSlimHeight else ShiftingPillHeight
+        val pillInnerPadding = if (slimNav) 6.dp else 8.dp
 
         Box(
             modifier = modifier.fillMaxWidth(),
@@ -199,54 +247,41 @@ fun AppNavigationBar(
                 modifier = Modifier
                     .padding(bottom = bottomPadding + 8.dp)
                     .padding(horizontal = 16.dp)
-                    .height(72.dp)
+                    .height(pillHeight)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(36.dp))
+                    .clip(RoundedCornerShape(pillHeight / 2))
                     .background(containerColor),
                 contentAlignment = Alignment.Center
             ) {
-                if (glassNav && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    mediaMetadata?.thumbnailUrl?.let { url ->
-                        AsyncImage(
-                            model = url,
-                            contentDescription = null,
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .blur(60.dp)
-                        )
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.45f))
-                        )
-                    }
+                if (glassNav) {
+                    GlassNavigationBackdrop(scrimColor = baseContainerColor.copy(alpha = 0.6f))
                 }
 
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)
-                ) {
-                    val totalWidth = maxWidth
-                    val gap = 8.dp
-                    val totalGaps = gap * (navigationItems.size - 1)
-                    val availableWidth = totalWidth - totalGaps
-                    
-                    val inactiveTabWidth = 56.dp
-                    val activeTabWidth = availableWidth - (inactiveTabWidth * (navigationItems.size - 1))
+                val tabShape = RoundedCornerShape((pillHeight - pillInnerPadding * 2) / 2)
 
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.spacedBy(gap),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        navigationItems.forEach { screen ->
+                // Selection progress per tab (0 = collapsed, 1 = expanded). The values are only
+                // read while measuring and drawing, so a tab switch animates without recomposing
+                // the tabs on every frame.
+                val selectionProgress = navigationItems.map { screen ->
+                    val isSelected = isRouteSelected(currentRoute, screen.route, navigationItems)
+                    animateFloatAsState(
+                        targetValue = if (isSelected) 1f else 0f,
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                        label = "tabSelection",
+                    )
+                }
+
+                Layout(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp, vertical = pillInnerPadding),
+                    content = {
+                        navigationItems.forEachIndexed { index, screen ->
+                            val progress = selectionProgress[index]
                             val isSelected = remember(currentRoute, screen.route) {
                                 isRouteSelected(currentRoute, screen.route, navigationItems)
                             }
                             val currentIsSelected by rememberUpdatedState(isSelected)
-                            val iconRes = remember(isSelected, screen) {
-                                if (isSelected) screen.iconIdActive else screen.iconIdInactive
-                            }
 
                             val isSearchItem = screen == Screens.Search && onSearchLongClick != null
                             val isHomeHoldItem = screen == Screens.Home && onHomeLongHold != null
@@ -277,37 +312,12 @@ fun AppNavigationBar(
                                 }
                             }
 
-                            val bgColor by androidx.compose.animation.animateColorAsState(
-                                targetValue = if (isSelected) activeBackgroundColor else Color.Transparent,
-                                animationSpec = androidx.compose.animation.core.tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                                label = "bgColor"
-                            )
-                            
-                            val tintColor by androidx.compose.animation.animateColorAsState(
-                                targetValue = if (isSelected) activeContentColor else contentColor,
-                                animationSpec = androidx.compose.animation.core.tween(durationMillis = 300, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                                label = "tintColor"
-                            )
-                            
-                            val targetWidth = if (isSelected) activeTabWidth else inactiveTabWidth
-                            val tabWidth by androidx.compose.animation.core.animateDpAsState(
-                                targetValue = targetWidth,
-                                animationSpec = androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                                label = "tabWidth"
-                            )
-                            
-                            val textAlpha by androidx.compose.animation.core.animateFloatAsState(
-                                targetValue = if (isSelected && !slimNav) 1f else 0f,
-                                animationSpec = androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                                label = "textAlpha"
-                            )
-
                             Box(
                                 modifier = Modifier
-                                    .width(tabWidth)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(28.dp))
-                                    .background(bgColor)
+                                    .clip(tabShape)
+                                    .drawBehind {
+                                        drawRect(activeBackgroundColor, alpha = progress.value)
+                                    }
                                     .clickable(
                                         interactionSource = interactionSource,
                                         indication = null,
@@ -322,28 +332,77 @@ fun AppNavigationBar(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.fillMaxSize()
+                                    // Icon and label are measured once at their natural size and
+                                    // only repositioned while the tab resizes. Passing the animated
+                                    // width down would re-run text layout on every frame.
+                                    modifier = Modifier.layout { measurable, constraints ->
+                                        val content = measurable.measure(Constraints())
+                                        val width = constraints.maxWidth
+                                        val height = constraints.maxHeight
+                                        val iconWidth = ShiftingTabIconSize.roundToPx()
+                                        layout(width, height) {
+                                            // Collapsed: the icon is centred. Expanded: icon and label
+                                            // are centred together.
+                                            val x = lerp(
+                                                (width - iconWidth) / 2,
+                                                (width - content.width) / 2,
+                                                progress.value,
+                                            )
+                                            content.place(x, (height - content.height) / 2)
+                                        }
+                                    }
                                 ) {
-                                    Icon(
-                                        painter = painterResource(id = iconRes),
-                                        contentDescription = stringResource(screen.titleId),
-                                        tint = tintColor
-                                    )
-                                    
+                                    // Both icon states are stacked and cross-faded in the draw
+                                    // phase instead of animating a tint through recomposition.
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painter = painterResource(id = screen.iconIdInactive),
+                                            contentDescription = stringResource(screen.titleId),
+                                            tint = contentColor,
+                                            modifier = Modifier.graphicsLayer { alpha = 1f - progress.value }
+                                        )
+                                        Icon(
+                                            painter = painterResource(id = screen.iconIdActive),
+                                            contentDescription = null,
+                                            tint = activeContentColor,
+                                            modifier = Modifier.graphicsLayer { alpha = progress.value }
+                                        )
+                                    }
+
                                     if (!slimNav) {
                                         Text(
                                             text = stringResource(screen.titleId),
-                                            color = tintColor,
+                                            color = activeContentColor,
                                             maxLines = 1,
                                             softWrap = false,
                                             modifier = Modifier
                                                 .padding(start = 8.dp)
-                                                .alpha(textAlpha),
+                                                .graphicsLayer { alpha = progress.value },
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                                         )
                                     }
                                 }
                             }
+                        }
+                    },
+                ) { measurables, constraints ->
+                    val tabCount = measurables.size
+                    val gapPx = ShiftingTabGap.roundToPx()
+                    val collapsedPx = ShiftingTabCollapsedWidth.roundToPx()
+                    val expandedPx = (constraints.maxWidth - (gapPx + collapsedPx) * (tabCount - 1))
+                        .coerceAtLeast(collapsedPx)
+                    val height = constraints.maxHeight
+
+                    val placeables = measurables.mapIndexed { index, measurable ->
+                        val width = lerp(collapsedPx, expandedPx, selectionProgress[index].value)
+                        measurable.measure(Constraints.fixed(width, height))
+                    }
+
+                    layout(constraints.maxWidth, height) {
+                        var x = 0
+                        placeables.forEach { placeable ->
+                            placeable.placeRelative(x, 0)
+                            x += placeable.width + gapPx
                         }
                     }
                 }

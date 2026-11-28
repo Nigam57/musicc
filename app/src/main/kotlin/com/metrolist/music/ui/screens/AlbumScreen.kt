@@ -78,6 +78,7 @@ import com.metrolist.music.LocalListenTogetherManager
 import com.metrolist.music.LocalPlayerAwareWindowInsets
 import com.metrolist.music.LocalPlayerConnection
 import com.metrolist.music.R
+import com.metrolist.music.constants.AutoDownloadSavedCollectionsKey
 import com.metrolist.music.constants.HideExplicitKey
 import com.metrolist.music.constants.HideVideoSongsKey
 import com.metrolist.music.db.entities.Album
@@ -123,6 +124,7 @@ fun AlbumScreen(
     val otherVersions by viewModel.otherVersions.collectAsStateWithLifecycle()
     val fetchError by viewModel.fetchError.collectAsStateWithLifecycle()
     val hideExplicit by rememberPreference(key = HideExplicitKey, defaultValue = false)
+    val autoDownloadSavedCollections by rememberPreference(AutoDownloadSavedCollectionsKey, defaultValue = false)
     val hideVideoSongs by rememberPreference(key = HideVideoSongsKey, defaultValue = false)
 
     val filteredSongs =
@@ -299,8 +301,12 @@ fun AlbumScreen(
                         // Like Button - Smaller secondary button
                         Surface(
                             onClick = {
+                                val savingAlbum = albumWithSongs.album.bookmarkedAt == null
                                 database.query {
                                     update(albumWithSongs.album.toggleLike())
+                                }
+                                if (savingAlbum && autoDownloadSavedCollections) {
+                                    albumWithSongs.songs.forEach { downloadUtil.download(it) }
                                 }
                             },
                             shape = CircleShape,

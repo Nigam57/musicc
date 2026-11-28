@@ -21,6 +21,7 @@ import java.io.PrintWriter
 import java.io.StringWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -143,12 +144,49 @@ object CrashReporter {
         ANR("ANR", "anr"),
     }
 
-    private fun isEnabledSafe(ctx: Context): Boolean = try {
-        if (BuildConfig.CRASH_REPORT_TOKEN.isEmpty() || BuildConfig.CRASH_REPORT_REPO.isEmpty()) {
-            false
+    /**
+     * How crash reports can reach the Issues tracker in this build. Release builds never
+     * embed a token (it could be extracted from the APK), so they fall back to [MANUAL]:
+     * the user is offered a pre-filled "new issue" page and nothing is sent automatically.
+     */
+    internal enum class ReportingMode { AUTOMATIC, MANUAL, UNAVAILABLE }
+
+    internal fun reportingMode(token: String, repo: String): ReportingMode = when {
+        repo.isBlank() -> ReportingMode.UNAVAILABLE
+        token.isBlank() -> ReportingMode.MANUAL
+        else -> ReportingMode.AUTOMATIC
+    }
+
+    private val buildReportingMode: ReportingMode
+        get() = reportingMode(BuildConfig.CRASH_REPORT_TOKEN, BuildConfig.CRASH_REPORT_REPO)
+
+    /** True when this build posts reports itself; false when the user must submit them. */
+    val isAutomaticReportingAvailable: Boolean
+        get() = buildReportingMode == ReportingMode.AUTOMATIC
+
+    /**
+     * Returns a browser link to a pre-filled GitHub "new issue" page for [throwable], or
+     * null when this build reports automatically, has no target repo, or the user turned
+     * crash reporting off. Opening the link is left to the user; nothing is sent here.
+     */
+    fun manualIssueUrl(throwable: Throwable): String? = try {
+        val ctx = appContext
+        if (ctx == null || buildReportingMode != ReportingMode.MANUAL || !isUserEnabledSafe(ctx)) {
+            null
         } else {
-            ctx.dataStore.get(CrashReportingEnabledKey, defaultValue = true)
+            val (title, body) = buildIssue(throwable, kind = Kind.FATAL)
+            buildNewIssueUrl(BuildConfig.CRASH_REPORT_REPO, title, body, listOf("crash-report", "fatal"))
         }
+    } catch (t: Throwable) {
+        runCatching { Timber.tag("CrashReporter").w(t, "manualIssueUrl failed") }
+        null
+    }
+
+    private fun isEnabledSafe(ctx: Context): Boolean =
+        buildReportingMode == ReportingMode.AUTOMATIC && isUserEnabledSafe(ctx)
+
+    private fun isUserEnabledSafe(ctx: Context): Boolean = try {
+        ctx.dataStore.get(CrashReportingEnabledKey, defaultValue = true)
     } catch (_: Throwable) {
         // If reading prefs blows up (e.g. DataStore not yet ready during early crash),
         // err on the side of NOT reporting so we never hide the original exception
@@ -281,6 +319,70 @@ object CrashReporter {
     private val URL_REGEX = Regex("""https?://[^\s"')\]]+""")
     private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
     private val TOKEN_REGEX = Regex("""[A-Za-z0-9+/=_\-]{24,}""")
+
+    /**
+     * Builds `https://github.com/<repo>/issues/new?...` with every parameter URL-encoded.
+     * The body is shortened so its encoded form stays within [maxEncodedBodyChars],
+     * keeping the whole link well below the ~8 KB that browsers and GitHub accept.
+     * Labels only apply when the reporter can triage the repo; GitHub ignores them otherwise.
+     */
+    internal fun buildNewIssueUrl(
+        repo: String,
+        title: String,
+        body: String,
+        labels: List<String> = emptyList(),
+        maxEncodedBodyChars: Int = MAX_URL_BODY_CHARS,
+    ): String = buildString {
+        append("https://github.com/").append(repo).append("/issues/new")
+        append("?title=").append(urlEncode(title))
+        append("&body=").append(urlEncode(truncateForUrl(body, maxEncodedBodyChars)))
+        if (labels.isNotEmpty()) append("&labels=").append(urlEncode(labels.joinToString(",")))
+    }
+
+    /**
+     * Returns [body] unchanged when its encoded form fits [maxEncodedChars]; otherwise the
+     * longest whole-line prefix that fits alongside a closing code fence (if one is open)
+     * and [URL_TRUNCATION_NOTE].
+     */
+    internal fun truncateForUrl(body: String, maxEncodedChars: Int): String {
+        if (urlEncode(body).length <= maxEncodedChars) return body
+        val budget = maxEncodedChars - urlEncode(CODE_FENCE_CLOSE + URL_TRUNCATION_NOTE).length
+
+        // Encoded length grows monotonically with prefix length, so binary-search the cut.
+        var low = 0
+        var high = body.length
+        while (low < high) {
+            val mid = (low + high + 1) / 2
+            if (urlEncode(safePrefix(body, mid)).length <= budget) low = mid else high = mid - 1
+        }
+        var kept = safePrefix(body, low)
+        val lastNewline = kept.lastIndexOf('\n')
+        if (lastNewline >= 0) kept = kept.substring(0, lastNewline)
+
+        val insideCodeBlock = (kept.split(CODE_FENCE).size - 1) % 2 == 1
+        return buildString {
+            append(kept)
+            if (insideCodeBlock) append(CODE_FENCE_CLOSE)
+            append(URL_TRUNCATION_NOTE)
+        }
+    }
+
+    /** First [length] chars of [text], never ending in the middle of a surrogate pair. */
+    private fun safePrefix(text: String, length: Int): String {
+        val end = if (length > 0 && text[length - 1].isHighSurrogate()) length - 1 else length
+        return text.substring(0, end)
+    }
+
+    // URLEncoder targets form encoding; "%20" is the unambiguous space in a query string.
+    internal fun urlEncode(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private const val MAX_URL_BODY_CHARS = 6_000
+    private const val CODE_FENCE = "```"
+    private const val CODE_FENCE_CLOSE = "\n```"
+    internal const val URL_TRUNCATION_NOTE =
+        "\n\n_Report truncated to fit in a link. Please attach the full log using " +
+            "\"Share logs\" on the crash screen._"
 
     private fun postIssue(
         title: String,
