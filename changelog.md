@@ -1,3 +1,30 @@
+---v0.2.0
+Listen Together has been rebuilt, and Spotify sync can now run in the background.
+
+Everyone in a room needs 0.2.0. Rooms now run on Neuma's own server, so people still on 0.1.0 won't be able to join rooms made with this version, or the other way round.
+
+### Listen Together
+- Invite links now open Neuma instead of another app's website. You can also share a room as a QR code.
+- No more Connect button. Tap Start or Join and it connects on its own.
+- Opening an invite asks before joining, and tells you your current music will stop.
+- The room screen shows what's playing, who's listening, what's up next and who suggested it.
+- As host you can let people in, add or skip suggested songs, hand the room to someone else, or remove someone.
+- If you're listening along and tap skip or pause, Neuma tells you only the host can do that, and offers to suggest a song instead.
+- When you leave a room, your music pauses instead of carrying on out of sync.
+
+### Fixed
+- Listening along stopped syncing after you switched apps or turned the screen off. It now keeps up in the background.
+- Rooms sometimes fell apart when the host changed or reconnected.
+- After losing signal, Neuma now reconnects as soon as the network is back.
+- Pause and skip buttons in the notification or on headphones could fight the host. They no longer do for listeners.
+- Error messages say what went wrong, for example when too many rooms were started from your network.
+
+### Spotify
+- Syncing liked songs runs in the background with a progress notification, so you can leave the app while it works.
+- It carries on where it stopped if it's interrupted, and later syncs only pick up what changed.
+- Matching is several times faster.
+- Songs it isn't sure about aren't liked automatically. They wait in a review list where you can confirm or pick the right song.
+
 ---v0.1.0
 First real release after the 0.0.1 beta. Most of the work went into things that were quietly broken, plus a new setup screen and a faster app overall.
 

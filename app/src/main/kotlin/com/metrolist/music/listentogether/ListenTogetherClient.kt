@@ -1138,8 +1138,8 @@ class ListenTogetherClient
                     .setContentText(content)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setAutoCancel(true)
-                    .addAction(0, context.getString(R.string.approve), approvePI)
-                    .addAction(0, context.getString(R.string.reject), rejectPI)
+                    .addAction(0, context.getString(R.string.lt_let_in), approvePI)
+                    .addAction(0, context.getString(R.string.lt_decline), rejectPI)
 
             NotificationManagerCompat.from(context).notify(notifId, builder.build())
         }
@@ -1187,8 +1187,8 @@ class ListenTogetherClient
                     .setContentText(content)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setAutoCancel(true)
-                    .addAction(0, context.getString(R.string.approve), approvePI)
-                    .addAction(0, context.getString(R.string.reject), rejectPI)
+                    .addAction(0, context.getString(R.string.lt_add), approvePI)
+                    .addAction(0, context.getString(R.string.lt_skip_it), rejectPI)
 
             NotificationManagerCompat.from(context).notify(notifId, builder.build())
         }
