@@ -139,6 +139,7 @@ class SyncUtils @Inject constructor(
         private const val MAX_RETRIES = 3
         private const val INITIAL_RETRY_DELAY_MS = 1000L
         private const val DB_OPERATION_DELAY_MS = 50L
+        private const val SPOTIFY_AUTO_SYNC_INTERVAL_MS = 12 * 60 * 60 * 1000L
     }
     private fun markPlaylistModifying(playlistId: String) {
         playlistsBeingModified.getOrPut(playlistId) { AtomicInteger(0) }.incrementAndGet()
@@ -154,6 +155,9 @@ class SyncUtils @Inject constructor(
         (playlistsBeingModified[playlistId]?.get() ?: 0) > 0 ||
                 pendingRemovals.any { (_, set) -> set.any { it.third == playlistId } }
     init {
+        // Lets callers that only hold the database (e.g. the rematch action) reach sync state.
+        com.metrolist.music.spotifysync.SpotifySyncStore.attach(context)
+
         context.dataStore.data
             .map { it[LastFMUseSendLikes] ?: false }
             .distinctUntilChanged()
@@ -1212,156 +1216,25 @@ class SyncUtils @Inject constructor(
     }
 
     /**
-     * Pulls the user's Spotify-side liked tracks into the local DB so the heart
-     * icon stays consistent across both services. Only runs when bidirectional
-     * sync is enabled and Spotify is authenticated.
-     *
-     * Strategy:
-     *  1. Page through all Spotify likes (capped to keep first-sync bounded).
-     *  2. Resolve each Spotify track to a YouTube ID via [spotifyMapper] using
-     *     bounded parallelism (4 concurrent searches) — cache hits are free,
-     *     misses cost one YouTube search each.
-     *  3. In a single Room transaction:
-     *     a. Insert/update each resolved track with `liked = true`.
-     *     b. Unlike local songs that the previous complete Spotify sync reported
-     *        and this one no longer does (see [likesToRemove]). Never fires on a
-     *        first, capped or otherwise partial fetch.
+     * Pulls the user's Spotify-side liked tracks into the local DB. The work runs in
+     * [com.metrolist.music.spotifysync.SpotifyLibrarySyncWorker] (resumable, rate limited, unique),
+     * so this only enqueues it; a sync that is already queued or running is kept.
      */
-    private suspend fun executeSyncSpotifyLikedSongs() = withContext(Dispatchers.IO) {
+    private fun executeSyncSpotifyLikedSongs() {
         if (!spotifySyncLikes) {
             Timber.d("Skipping Spotify liked songs sync - bidirectional sync disabled")
-            return@withContext
+            return
         }
-        if (!SpotifyTokenManager.ensureAuthenticated()) {
-            Timber.d("Skipping Spotify liked songs sync - Spotify not authenticated")
-            return@withContext
+        // Background full syncs run on every app start; after a complete sync, wait before the
+        // next automatic one so the foreground notification doesn't appear on each launch.
+        val last = com.metrolist.music.spotifysync.SpotifySyncStore.forContext(context).readLastResult()
+        if (last?.status == com.metrolist.music.spotifysync.SyncStatus.COMPLETED &&
+            System.currentTimeMillis() - last.finishedAt < SPOTIFY_AUTO_SYNC_INTERVAL_MS
+        ) {
+            Timber.d("Skipping Spotify liked songs sync - last complete sync is recent")
+            return
         }
-
-        updateState { copy(likedSongs = SyncStatus.Syncing, currentOperation = "Syncing Spotify liked songs") }
-
-        try {
-            // 1. Paginate through Spotify likes
-            val pageSize = 50
-            val maxPages = 60 // hard cap at 3000 tracks to bound first-sync cost
-            val remoteTracks = mutableListOf<com.metrolist.spotify.models.SpotifyTrack>()
-            var offset = 0
-            var pages = 0
-            var total = -1
-            while (true) {
-                val pageResult = com.metrolist.spotify.Spotify.likedSongs(limit = pageSize, offset = offset)
-                val page = pageResult.getOrElse { e ->
-                    Timber.e(e, "Failed fetching Spotify liked songs at offset $offset")
-                    updateState { copy(likedSongs = SyncStatus.Error(e.message ?: "Unknown error")) }
-                    return@withContext
-                }
-                remoteTracks += page.items.map { it.track }
-                total = page.total
-                offset += page.items.size
-                pages++
-                if (page.items.size < pageSize || offset >= total) break
-                if (pages >= maxPages) {
-                    Timber.w("Spotify likes sync truncated at $offset of $total")
-                    break
-                }
-            }
-            // A capped or short-paged fetch is partial: it must never drive unlikes or
-            // overwrite the stored snapshot.
-            val fetchComplete = offset >= total
-            Timber.d("Spotify likes: fetched ${remoteTracks.size} of $total tracks")
-
-            // 2. Resolve to YouTube via the mapper, in parallel but bounded so
-            //    we don't flood YouTube search with hundreds of concurrent calls.
-            data class Resolved(
-                val track: com.metrolist.spotify.models.SpotifyTrack,
-                val metadata: com.metrolist.music.models.MediaMetadata,
-            )
-
-            val sem = Semaphore(4)
-            val resolved: List<Resolved> = coroutineScope {
-                remoteTracks.map { track ->
-                    async {
-                        sem.withPermit {
-                            try {
-                                spotifyMapper.mapToYouTube(track)?.let { Resolved(track, it) }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                Timber.w(e, "Failed mapping Spotify track ${track.id}")
-                                null
-                            }
-                        }
-                    }
-                }.awaitAll().filterNotNull()
-            }
-
-            Timber.d("Spotify likes: resolved ${resolved.size}/${remoteTracks.size} to YouTube ids")
-
-            // 3. Read local liked songs once, outside the transaction (Flow.first
-            //    is suspending; the list is then immutable and safe to iterate
-            //    inside the transaction).
-            val localLiked = database.likedSongsByNameAsc().first()
-            val resolvedYtIds = resolved.map { it.metadata.id }.toSet()
-            val existingByYtId = database.getSongsByIds(resolvedYtIds.toList()).associateBy { it.id }
-
-            // Batch-fetch the Spotify matches for local liked songs that weren't just
-            // resolved, in a single indexed query, instead of one reverse lookup per
-            // song inside the transaction (previously an N+1 over the match table).
-            val previousIds = LikedSyncStore.read(context, LikedSyncService.SPOTIFY)
-
-            // A track whose mapping failed this time (transient search error) is still liked on
-            // Spotify if its cached match points at a track we fetched, so count it as present.
-            val remoteSpotifyIds = remoteTracks.map { it.id }.toSet()
-            val unresolvedPreviousIds = previousIds.orEmpty().filter { it !in resolvedYtIds }
-            val stillLikedYtIds = unresolvedPreviousIds.chunked(500).flatMap { chunk ->
-                database.getSpotifyMatchesByYouTubeIds(chunk)
-                    .filter { it.spotifyId in remoteSpotifyIds }
-                    .map { it.youtubeId }
-            }
-            val currentIds = resolvedYtIds + stillLikedYtIds
-            val idsToUnlike = likesToRemove(previousIds, currentIds, fetchComplete)
-
-            val now = LocalDateTime.now()
-
-            database.withTransaction {
-                // 3a. Mark resolved tracks as liked (insert if missing, update otherwise)
-                resolved.forEachIndexed { index, r ->
-                    try {
-                        val timestamp = now.minusSeconds(index.toLong())
-                        val existing = existingByYtId[r.metadata.id]
-                        if (existing == null) {
-                            insert(r.metadata) { it.copy(liked = true, likedDate = timestamp) }
-                        } else if (!existing.song.liked) {
-                            update(existing.song.copy(liked = true, likedDate = timestamp))
-                        }
-                    } catch (e: Exception) {
-                        Timber.e(e, "Failed to apply Spotify like for ${r.track.id}")
-                    }
-                }
-
-                // 3b. Unlike locally only songs Spotify reported at the last complete
-                //     sync that are now gone (the user unliked them on Spotify).
-                localLiked.forEach { song ->
-                    if (song.id !in idsToUnlike) return@forEach
-                    try {
-                        update(song.song.copy(liked = false, likedDate = null))
-                    } catch (e: Exception) {
-                        Timber.e(e, "Failed to unlike song ${song.id} after Spotify removal")
-                    }
-                }
-            }
-
-            if (fetchComplete) {
-                LikedSyncStore.write(context, LikedSyncService.SPOTIFY, currentIds)
-            }
-
-            updateState { copy(likedSongs = SyncStatus.Completed) }
-            Timber.d("Spotify likes sync completed: ${resolved.size} applied")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Timber.e(e, "Error syncing Spotify liked songs")
-            updateState { copy(likedSongs = SyncStatus.Error(e.message ?: "Unknown error")) }
-        }
+        com.metrolist.music.spotifysync.SpotifySyncScheduler.enqueue(context)
     }
 
     private suspend fun executeSyncPodcastSubscriptions() = withContext(Dispatchers.IO) {

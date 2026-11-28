@@ -90,7 +90,7 @@
                     android:pathPrefix="/callback" />
             </intent-filter>
 
-            <!-- Listen Together invite link -->
+            <!-- Listen Together invite link (App Link; host must match NeumaRoomServer.HOST) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
 
@@ -98,8 +98,20 @@
                 <category android:name="android.intent.category.BROWSABLE" />
 
                 <data android:scheme="https" />
-                <data android:host="metrolist.meowery.eu" />
-                <data android:pathPrefix="/listen" />
+                <data android:host="neuma-rooms.neuma.workers.dev" />
+                <data android:path="/listen" />
+            </intent-filter>
+
+            <!-- Listen Together invite from the web invite page's "Open in Neuma" button -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:scheme="neuma"
+                    android:host="listen" />
             </intent-filter>
 
             <!-- Youtube filter -->
@@ -373,6 +385,12 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- WorkManager's foreground service runs the Spotify library sync (Android 14+ needs the type). -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
     </application>
 

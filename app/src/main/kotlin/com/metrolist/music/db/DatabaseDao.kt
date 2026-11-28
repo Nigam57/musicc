@@ -2176,6 +2176,13 @@ interface DatabaseDao {
     @Query("SELECT * FROM spotify_match WHERE youtubeId IN (:youtubeIds)")
     fun getSpotifyMatchesByYouTubeIds(youtubeIds: List<String>): List<SpotifyMatchEntity>
 
+    @Query("SELECT * FROM spotify_match WHERE spotifyId IN (:spotifyIds)")
+    fun getSpotifyMatchesBySpotifyIds(spotifyIds: List<String>): List<SpotifyMatchEntity>
+
+    /** Marks matches as still in use so the age-based eviction keeps them. */
+    @Query("UPDATE spotify_match SET cachedAt = :now WHERE spotifyId IN (:spotifyIds)")
+    fun touchSpotifyMatches(spotifyIds: List<String>, now: Long)
+
     @Upsert
     fun upsertSpotifyMatch(match: SpotifyMatchEntity)
 

@@ -1,0 +1,20 @@
+{
+  "name": "neuma-listen-together-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Neuma Listen Together room server (Cloudflare Worker + Durable Objects). Port of MetrolistGroup/metroserver.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "vitest run",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "typescript": "^7.0.2",
+    "vitest": "~4.1.0",
+    "wrangler": "^4.169.0"
+  }
+}

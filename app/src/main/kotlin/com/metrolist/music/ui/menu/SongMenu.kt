@@ -107,6 +107,8 @@ import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.time.LocalDateTime
 import androidx.navigation.NavController
+import com.metrolist.music.ui.player.rememberIsListenTogetherGuest
+import com.metrolist.music.ui.player.rememberRoomHostName
 
 @Composable
 fun SongMenu(
@@ -551,7 +553,8 @@ fun SongMenu(
     val configuration = LocalConfiguration.current
     val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
-    val isGuest = listenTogetherManager?.isInRoom == true && !listenTogetherManager.isHost
+    val isGuest = rememberIsListenTogetherGuest()
+    val roomHostName = if (isGuest) rememberRoomHostName() else null
 
     LazyColumn(
         contentPadding =
@@ -644,9 +647,15 @@ fun SongMenu(
             Material3MenuGroup(
                 items =
                     listOfNotNull(
-                        if (listenTogetherManager != null && listenTogetherManager.isInRoom && !listenTogetherManager.isHost) {
+                        if (listenTogetherManager != null && isGuest) {
                             Material3MenuItemData(
-                                title = { Text(text = stringResource(R.string.suggest_to_host)) },
+                                title = {
+                                    Text(
+                                        text =
+                                            roomHostName?.let { stringResource(R.string.lt_suggest_to, it) }
+                                                ?: stringResource(R.string.suggest_to_host),
+                                    )
+                                },
                                 icon = {
                                     Icon(
                                         painter = painterResource(R.drawable.queue_music),

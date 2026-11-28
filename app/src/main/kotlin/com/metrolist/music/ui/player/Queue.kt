@@ -105,7 +105,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder
 import com.metrolist.music.LocalNavController
-import com.metrolist.music.LocalListenTogetherManager
 import com.metrolist.music.LocalPlayerConnection
 import com.metrolist.music.R
 import com.metrolist.music.constants.ListItemHeight
@@ -116,7 +115,6 @@ import com.metrolist.music.constants.UseNewPlayerDesignKey
 import com.metrolist.music.extensions.metadata
 import com.metrolist.music.extensions.move
 import com.metrolist.music.extensions.toggleRepeatMode
-import com.metrolist.music.listentogether.RoomRole
 import com.metrolist.music.models.MediaMetadata
 import com.metrolist.music.ui.component.ActionPromptDialog
 import com.metrolist.music.ui.component.BottomSheet
@@ -174,9 +172,10 @@ fun Queue(
     val bottomSheetPageState = LocalBottomSheetPageState.current
 
     // Listen Together state (reactive)
-    val listenTogetherManager = LocalListenTogetherManager.current
-    val listenTogetherRoleState = listenTogetherManager?.role?.collectAsStateWithLifecycle(initialValue = com.metrolist.music.listentogether.RoomRole.NONE)
-    val isListenTogetherGuest = listenTogetherRoleState?.value == RoomRole.GUEST
+    val isListenTogetherGuest = rememberIsListenTogetherGuest()
+    val roomHostName = if (isListenTogetherGuest) rememberRoomHostName() else null
+    val explainBlockedControl = rememberGuestControlGate()
+    val blockedDescription = if (isListenTogetherGuest) guestBlockedDescription(roomHostName) else null
 
     val playerConnection = LocalPlayerConnection.current ?: return
     val isPlaying by playerConnection.isEffectivelyPlaying.collectAsStateWithLifecycle()
@@ -775,13 +774,26 @@ fun Queue(
                         ).asPaddingValues(),
                 modifier = Modifier.nestedScroll(state.preUpPostDownNestedScrollConnection),
             ) {
+                // The guest hint shares this item so the reorder index offset stays the same.
                 item(key = "queue_top_spacer") {
-                    Spacer(
-                        modifier =
-                            Modifier
-                                .animateContentSize()
-                                .height(if (inSelectMode) 48.dp else 0.dp),
-                    )
+                    Column {
+                        Spacer(
+                            modifier =
+                                Modifier
+                                    .animateContentSize()
+                                    .height(if (inSelectMode) 48.dp else 0.dp),
+                        )
+                        if (isListenTogetherGuest) {
+                            Text(
+                                text =
+                                    roomHostName?.let { stringResource(R.string.lt_queue_guest_hint, it) }
+                                        ?: stringResource(R.string.lt_queue_guest_hint_no_name),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = onBackgroundColor.copy(alpha = 0.7f),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
                 }
 
                 itemsIndexed(
@@ -1221,9 +1233,12 @@ fun Queue(
                     ).padding(12.dp),
         ) {
             IconButton(
-                enabled = !isListenTogetherGuest,
-                modifier = Modifier.align(Alignment.CenterStart),
+                modifier = Modifier.align(Alignment.CenterStart).guestBlocked(blockedDescription),
                 onClick = {
+                    if (isListenTogetherGuest) {
+                        explainBlockedControl(GuestControl.SHUFFLE_REPEAT)
+                        return@IconButton
+                    }
                     coroutineScope
                         .launch {
                             lazyListState.animateScrollToItem(
@@ -1236,7 +1251,7 @@ fun Queue(
                 },
             ) {
                 val baseAlpha = if (shuffleModeEnabled) 1f else 0.5f
-                val finalAlpha = if (!isListenTogetherGuest) baseAlpha else 0.3f
+                val finalAlpha = if (!isListenTogetherGuest) baseAlpha else GUEST_BLOCKED_ALPHA
                 Icon(
                     painter = painterResource(R.drawable.shuffle),
                     contentDescription =
@@ -1253,12 +1268,17 @@ fun Queue(
             )
 
             IconButton(
-                enabled = !isListenTogetherGuest,
-                modifier = Modifier.align(Alignment.CenterEnd),
-                onClick = playerConnection.player::toggleRepeatMode,
+                modifier = Modifier.align(Alignment.CenterEnd).guestBlocked(blockedDescription),
+                onClick = {
+                    if (isListenTogetherGuest) {
+                        explainBlockedControl(GuestControl.SHUFFLE_REPEAT)
+                    } else {
+                        playerConnection.player.toggleRepeatMode()
+                    }
+                },
             ) {
                 val baseAlpha = if (repeatMode == Player.REPEAT_MODE_OFF) 0.5f else 1f
-                val finalAlpha = if (!isListenTogetherGuest) baseAlpha else 0.3f
+                val finalAlpha = if (!isListenTogetherGuest) baseAlpha else GUEST_BLOCKED_ALPHA
                 Icon(
                     painter =
                         painterResource(

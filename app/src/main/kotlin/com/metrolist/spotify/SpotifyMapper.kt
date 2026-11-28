@@ -179,6 +179,45 @@ object SpotifyMapper {
         return titleScore * 0.45 + artistScore * 0.35 + durationScore * 0.20
     }
 
+    /** Per-signal similarity of one candidate, used to gate automatic matches during library sync. */
+    data class ScoreBreakdown(
+        val titleSimilarity: Double,
+        val artistSimilarity: Double,
+        /** Absolute duration difference in seconds, or null when either side has no duration. */
+        val durationDiffSec: Int?,
+        val total: Double,
+    )
+
+    fun scoreBreakdown(
+        precomputed: PrecomputedTrack,
+        candidateTitle: String,
+        candidateArtist: String,
+        candidateDurationSec: Int?,
+    ): ScoreBreakdown {
+        val normCandidateTitle = cachedNormalize(candidateTitle)
+        val normCandidateArtist = cachedNormalize(candidateArtist)
+        val titleScore = bigramSimilarity(
+            precomputed.normalizedTitle, precomputed.titleBigrams,
+            normCandidateTitle, cachedBigrams(normCandidateTitle),
+        )
+        val artistScore = bigramSimilarity(
+            precomputed.normalizedArtist, precomputed.artistBigrams,
+            normCandidateArtist, cachedBigrams(normCandidateArtist),
+        )
+        val durationDiff = if (candidateDurationSec == null || candidateDurationSec <= 0 || precomputed.durationMs <= 0) {
+            null
+        } else {
+            kotlin.math.abs(precomputed.durationMs / 1000 - candidateDurationSec)
+        }
+        return ScoreBreakdown(
+            titleSimilarity = titleScore,
+            artistSimilarity = artistScore,
+            durationDiffSec = durationDiff,
+            total = titleScore * 0.45 + artistScore * 0.35 +
+                durationScore(precomputed.durationMs, candidateDurationSec) * 0.20,
+        )
+    }
+
     /** Threshold above which we consider a match good enough to skip remaining candidates. */
     fun earlyExitThreshold(): Double = EARLY_EXIT_THRESHOLD
 
@@ -197,10 +236,12 @@ object SpotifyMapper {
     /**
      * Normalizes a title for comparison, with LRU caching.
      */
+    // Both caches are access-ordered LinkedHashMaps, where even get() mutates the map, so every
+    // access is synchronized: matching runs on several threads during library sync.
     private fun cachedNormalize(title: String): String {
-        normalizeCache[title]?.let { return it }
+        synchronized(normalizeCache) { normalizeCache[title] }?.let { return it }
         val normalized = normalizeTitle(title)
-        normalizeCache[title] = normalized
+        synchronized(normalizeCache) { normalizeCache[title] = normalized }
         return normalized
     }
 
@@ -208,9 +249,9 @@ object SpotifyMapper {
      * Returns cached bigrams for a normalized string.
      */
     private fun cachedBigrams(normalized: String): Set<String> {
-        bigramCache[normalized]?.let { return it }
+        synchronized(bigramCache) { bigramCache[normalized] }?.let { return it }
         val bigrams = if (normalized.length < 2) emptySet() else normalized.windowed(2).toSet()
-        bigramCache[normalized] = bigrams
+        synchronized(bigramCache) { bigramCache[normalized] = bigrams }
         return bigrams
     }
 

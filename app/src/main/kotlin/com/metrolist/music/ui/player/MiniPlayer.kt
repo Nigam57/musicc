@@ -58,6 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -84,7 +85,6 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
 import com.metrolist.music.LocalDatabase
-import com.metrolist.music.LocalListenTogetherManager
 import com.metrolist.music.LocalPlayerConnection
 import com.metrolist.music.R
 import com.metrolist.music.constants.CropAlbumArtKey
@@ -96,7 +96,7 @@ import com.metrolist.music.constants.SwipeThumbnailKey
 import com.metrolist.music.constants.ThumbnailCornerRadius
 import com.metrolist.music.constants.UseNewMiniPlayerDesignKey
 import com.metrolist.music.db.entities.ArtistEntity
-import com.metrolist.music.listentogether.ListenTogetherManager
+import com.metrolist.music.ui.component.listentogether.LocalListenTogetherFeedback
 import com.metrolist.music.models.MediaMetadata
 import com.metrolist.music.playback.CastConnectionHandler
 import com.metrolist.music.playback.PlayerConnection
@@ -221,8 +221,7 @@ private fun NewMiniPlayer(
     val swipeThumbnailPref by rememberPreference(SwipeThumbnailKey, true)
 
     // Disable swipe for Listen Together guests
-    val listenTogetherManager = LocalListenTogetherManager.current
-    val isListenTogetherGuest = listenTogetherManager?.let { it.isInRoom && !it.isHost } ?: false
+    val isListenTogetherGuest = rememberIsListenTogetherGuest()
     val swipeThumbnail = swipeThumbnailPref && !isListenTogetherGuest
 
     val layoutDirection = LocalLayoutDirection.current
@@ -446,7 +445,6 @@ private fun NewMiniPlayer(
                     mediaMetadata = mediaMetadata,
                     primaryColor = primaryColor,
                     outlineColor = outlineColor,
-                    listenTogetherManager = listenTogetherManager,
                     coverIsLight = coverIsLight,
                 )
 
@@ -513,13 +511,13 @@ private fun NewMiniPlayerPlayButton(
     mediaMetadata: MediaMetadata?,
     primaryColor: Color,
     outlineColor: Color,
-    listenTogetherManager: ListenTogetherManager?,
     coverIsLight: Boolean,
 ) {
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val castIsPlaying by castHandler?.castIsPlaying?.collectAsState() ?: remember { mutableStateOf(false) }
     val effectiveIsPlaying = if (isCasting) castIsPlaying else isPlaying
-    val isListenTogetherGuest = listenTogetherManager?.let { it.isInRoom && !it.isHost } ?: false
+    val isListenTogetherGuest = rememberIsListenTogetherGuest()
+    val listenTogetherFeedback = LocalListenTogetherFeedback.current
     val isMuted by playerConnection.isMuted.collectAsStateWithLifecycle()
 
     val trackColor = outlineColor.copy(alpha = 0.2f)
@@ -573,6 +571,7 @@ private fun NewMiniPlayerPlayButton(
                     .clickable(role = Role.Button) {
                         if (isListenTogetherGuest) {
                             playerConnection.toggleMute()
+                            listenTogetherFeedback?.hintGuestMute()
                             return@clickable
                         }
                         if (isCasting) {
@@ -679,6 +678,7 @@ private fun NewMiniPlayerSongInfo(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    RoomGlyph(tint = onSurfaceColor.copy(alpha = 0.7f))
                     if (metadata.explicit) MIcon.Explicit()
                     if (metadata.artists.any { it.name.isNotBlank() }) {
                         Text(
@@ -728,8 +728,7 @@ private fun LegacyMiniPlayer(
     val swipeThumbnailPref by rememberPreference(SwipeThumbnailKey, true)
 
     // Disable swipe for Listen Together guests
-    val listenTogetherManager = LocalListenTogetherManager.current
-    val isListenTogetherGuest = listenTogetherManager?.let { it.isInRoom && !it.isHost } ?: false
+    val isListenTogetherGuest = rememberIsListenTogetherGuest()
     val swipeThumbnail = swipeThumbnailPref && !isListenTogetherGuest
 
     val layoutDirection = LocalLayoutDirection.current
@@ -875,12 +874,20 @@ private fun LegacyMiniPlayer(
                 isCasting = isCasting,
                 castHandler = castHandler,
                 playerConnection = playerConnection,
-                listenTogetherManager = listenTogetherManager,
             )
 
+            // Guests keep the button so a tap can explain that the host controls skipping.
+            val explainBlockedControl = rememberGuestControlGate()
+            val blockedDescription = if (isListenTogetherGuest) guestBlockedDescription(rememberRoomHostName()) else null
             IconButton(
-                enabled = canSkipNext && !isListenTogetherGuest,
-                onClick = if (isListenTogetherGuest) ({}) else ({ playerConnection.seekToNext() }),
+                enabled = canSkipNext || isListenTogetherGuest,
+                onClick = {
+                    if (isListenTogetherGuest) explainBlockedControl(GuestControl.SKIP) else playerConnection.seekToNext()
+                },
+                modifier =
+                    Modifier
+                        .guestBlocked(blockedDescription)
+                        .alpha(if (isListenTogetherGuest) GUEST_BLOCKED_ALPHA else 1f),
             ) {
                 Icon(painter = painterResource(R.drawable.skip_next), contentDescription = stringResource(R.string.next))
             }
@@ -921,7 +928,7 @@ internal fun playbackActionDescription(
 ): String =
     stringResource(
         when {
-            isListenTogetherGuest -> if (isMuted) R.string.unmute else R.string.mute
+            isListenTogetherGuest -> if (isMuted) R.string.lt_unmute_room_audio else R.string.lt_mute_room_audio
             playbackState == Player.STATE_ENDED -> R.string.player_replay
             isPlaying -> R.string.pause
             else -> R.string.play
@@ -934,18 +941,19 @@ private fun LegacyPlayPauseButton(
     isCasting: Boolean,
     castHandler: CastConnectionHandler?,
     playerConnection: PlayerConnection,
-    listenTogetherManager: ListenTogetherManager?,
 ) {
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val castIsPlaying by castHandler?.castIsPlaying?.collectAsState() ?: remember { mutableStateOf(false) }
     val effectiveIsPlaying = if (isCasting) castIsPlaying else isPlaying
-    val isListenTogetherGuest = listenTogetherManager?.let { it.isInRoom && !it.isHost } ?: false
+    val isListenTogetherGuest = rememberIsListenTogetherGuest()
+    val listenTogetherFeedback = LocalListenTogetherFeedback.current
     val isMuted by playerConnection.isMuted.collectAsStateWithLifecycle()
 
     IconButton(
         onClick = {
             if (isListenTogetherGuest) {
                 playerConnection.toggleMute()
+                listenTogetherFeedback?.hintGuestMute()
                 return@IconButton
             }
             if (isCasting) {
@@ -1061,13 +1069,16 @@ private fun LegacyMiniMediaInfo(
                      overflow = TextOverflow.Ellipsis,
                  )
              } else if (mediaMetadata.artists.any { it.name.isNotBlank() }) {
-                 Text(
-                     text = mediaMetadata.artists.joinToArtistString(" ${stringResource(R.string.and)} ") { it.name },
-                     color = MaterialTheme.colorScheme.secondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                 Row(verticalAlignment = Alignment.CenterVertically) {
+                     RoomGlyph(tint = MaterialTheme.colorScheme.secondary)
+                     Text(
+                         text = mediaMetadata.artists.joinToArtistString(" ${stringResource(R.string.and)} ") { it.name },
+                         color = MaterialTheme.colorScheme.secondary,
+                         fontSize = 12.sp,
+                         maxLines = 1,
+                         overflow = TextOverflow.Ellipsis,
+                     )
+                 }
             }
         }
     }

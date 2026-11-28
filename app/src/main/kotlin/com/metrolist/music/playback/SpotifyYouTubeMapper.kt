@@ -13,12 +13,19 @@ import com.metrolist.music.db.MusicDatabase
 import com.metrolist.music.db.entities.SpotifyMatchEntity
 import com.metrolist.music.extensions.toMediaItem
 import com.metrolist.music.models.MediaMetadata
+import com.metrolist.music.spotifysync.MatchConfidence
+import com.metrolist.music.spotifysync.MatchConfidenceGate
+import com.metrolist.music.spotifysync.SpotifySyncStore
+import com.metrolist.music.utils.LikedSyncService
+import com.metrolist.music.utils.LikedSyncStore
 import com.metrolist.spotify.Spotify
 import com.metrolist.spotify.SpotifyMapper
 import com.metrolist.spotify.models.SpotifyTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.time.LocalDateTime
 
 /**
  * Handles the matching of Spotify tracks to YouTube Music equivalents.
@@ -96,9 +103,111 @@ class SpotifyYouTubeMapper(
         null
     }
 
+    /** Result of a library-sync search; distinguishes transient failures from "not found". */
+    sealed interface SyncSearchResult {
+        data class Found(
+            val metadata: MediaMetadata,
+            val confidence: MatchConfidence,
+            val youtubeTitle: String,
+            val youtubeArtist: String,
+            val score: Double,
+        ) : SyncSearchResult
+
+        data object NotFound : SyncSearchResult
+
+        data class Failed(val throttled: Boolean, val cause: Throwable) : SyncSearchResult
+    }
+
+    /**
+     * Searches YouTube for [track] on behalf of the library sync, without consulting the caches
+     * (the sync batch-reads them itself). Confident and borderline matches are cached for
+     * playback like [mapToYouTube] does; only confident ones should be liked.
+     */
+    suspend fun searchForSync(track: SpotifyTrack): SyncSearchResult = withContext(Dispatchers.IO) {
+        val searchResult = YouTube.searchSummary(SpotifyMapper.buildSearchQuery(track), incognito = true)
+            .getOrElse { error ->
+                if (error is CancellationException) throw error
+                return@withContext SyncSearchResult.Failed(throttled = isThrottling(error), cause = error)
+            }
+        val best = findBestMatch(track, searchResult) ?: return@withContext SyncSearchResult.NotFound
+        val confidence = MatchConfidenceGate.evaluate(
+            score = best.score,
+            titleSimilarity = best.breakdown.titleSimilarity,
+            artistSimilarity = best.breakdown.artistSimilarity,
+            durationDiffSec = best.breakdown.durationDiffSec,
+        )
+        if (confidence == MatchConfidence.NONE) return@withContext SyncSearchResult.NotFound
+
+        database.upsertSpotifyMatch(
+            SpotifyMatchEntity(
+                spotifyId = track.id,
+                youtubeId = best.id,
+                title = best.title,
+                artist = best.artistName,
+                matchScore = best.score,
+            ),
+        )
+        memoryCache.put(track.id, CachedMatch(best.id, best.title, best.artistName))
+        SyncSearchResult.Found(
+            metadata = buildMediaMetadata(best.id, track, best.title, best.artistName, best.thumbnailUrl),
+            confidence = confidence,
+            youtubeTitle = best.title,
+            youtubeArtist = best.artistName,
+            score = best.score,
+        )
+    }
+
+    /**
+     * Re-applies the acceptance gates to a cached match. The cache stores no duration, so only
+     * the stored score and the title/artist similarity are checked. Manual overrides are trusted.
+     */
+    fun evaluateCached(track: SpotifyTrack, cached: SpotifyMatchEntity): MatchConfidence {
+        if (cached.isManualOverride) return MatchConfidence.CONFIDENT
+        val breakdown = SpotifyMapper.scoreBreakdown(
+            precomputed = SpotifyMapper.precompute(
+                title = track.name,
+                artist = track.artists.firstOrNull()?.name ?: "",
+                durationMs = 0,
+            ),
+            candidateTitle = cached.title,
+            candidateArtist = cached.artist,
+            candidateDurationSec = null,
+        )
+        return MatchConfidenceGate.evaluate(
+            score = cached.matchScore,
+            titleSimilarity = breakdown.titleSimilarity,
+            artistSimilarity = breakdown.artistSimilarity,
+            durationDiffSec = null,
+        )
+    }
+
+    /** Builds the local song metadata for [track] played through [youtubeId]. */
+    fun metadataFor(
+        track: SpotifyTrack,
+        youtubeId: String,
+        youtubeTitle: String,
+        youtubeArtist: String,
+    ): MediaMetadata = buildMediaMetadata(youtubeId, track, youtubeTitle, youtubeArtist)
+
+    private fun isThrottling(error: Throwable): Boolean {
+        val text = buildString {
+            var current: Throwable? = error
+            var depth = 0
+            while (current != null && depth++ < 8) {
+                append(current::class.java.simpleName).append(' ').append(current.message.orEmpty()).append(' ')
+                current = current.cause
+            }
+        }.lowercase()
+        return THROTTLE_MARKERS.any { it in text }
+    }
+
     /**
      * Persists a user-chosen YouTube match for a Spotify track.
      * Manual overrides are never replaced by the automatic fuzzy matcher.
+     *
+     * When the track is one of the user's Spotify likes, the local like moves with the match:
+     * the new song is liked, and the old one is unliked only if the Spotify sync itself had
+     * liked it (a like the user made by hand is left alone).
      */
     suspend fun overrideMatch(
         spotifyId: String,
@@ -106,6 +215,7 @@ class SpotifyYouTubeMapper(
         title: String,
         artist: String,
     ) = withContext(Dispatchers.IO) {
+        val previous = database.getSpotifyMatch(spotifyId)
         database.upsertSpotifyMatch(
             SpotifyMatchEntity(
                 spotifyId = spotifyId,
@@ -120,6 +230,68 @@ class SpotifyYouTubeMapper(
             youtubeId, title, artist, isManualOverride = true,
         ))
         Timber.d("Manual override saved: $spotifyId -> $youtubeId ($title by $artist)")
+        try {
+            moveSyncedLike(spotifyId, previous?.youtubeId, youtubeId, title, artist)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to move the Spotify like for $spotifyId")
+        }
+    }
+
+    private suspend fun moveSyncedLike(
+        spotifyId: String,
+        oldYoutubeId: String?,
+        newYoutubeId: String,
+        title: String,
+        artist: String,
+    ) {
+        val context = SpotifySyncStore.attachedContextOrNull() ?: return
+        val store = SpotifySyncStore.forContext(context)
+        val likedOnSpotify = store.readSnapshot()?.mapping?.containsKey(spotifyId) == true ||
+            spotifyId in store.readResolved() ||
+            store.readReview().any { it.spotifyId == spotifyId }
+        if (!likedOnSpotify) return
+
+        val previousId = oldYoutubeId?.takeIf { it.isNotEmpty() && it != newYoutubeId }
+        val unlikeOld = previousId != null && previousId in store.readSyncLiked()
+        var likedNew = false
+        database.withTransaction {
+            var carriedDate: LocalDateTime? = null
+            if (unlikeOld && previousId != null) {
+                getSongByIdBlocking(previousId)?.song?.takeIf { it.liked }?.let { old ->
+                    carriedDate = old.likedDate
+                    update(old.copy(liked = false, likedDate = null))
+                }
+            }
+            val date = carriedDate ?: LocalDateTime.now()
+            val existing = getSongByIdBlocking(newYoutubeId)
+            if (existing == null) {
+                insert(
+                    MediaMetadata(
+                        id = newYoutubeId,
+                        title = title,
+                        artists = listOf(MediaMetadata.Artist(id = null, name = artist)),
+                        duration = -1,
+                        thumbnailUrl = "https://i.ytimg.com/vi/$newYoutubeId/hqdefault.jpg",
+                    ),
+                ) { it.copy(liked = true, likedDate = date) }
+                likedNew = true
+            } else if (!existing.song.liked) {
+                update(existing.song.copy(liked = true, likedDate = date))
+                likedNew = true
+            }
+        }
+
+        if (unlikeOld && previousId != null) store.removeSyncLiked(listOf(previousId))
+        if (likedNew) store.addSyncLiked(listOf(newYoutubeId))
+        store.updateSnapshotEntry(spotifyId, newYoutubeId)
+        store.removeReview(spotifyId)
+        LikedSyncStore.read(context, LikedSyncService.SPOTIFY)?.let { reported ->
+            val withoutOld = if (unlikeOld && previousId != null) reported - previousId else reported
+            LikedSyncStore.write(context, LikedSyncService.SPOTIFY, withoutOld + newYoutubeId)
+        }
+        Timber.d("Moved Spotify like $spotifyId: $oldYoutubeId -> $newYoutubeId (unliked old: $unlikeOld)")
     }
 
     /**
@@ -168,12 +340,13 @@ class SpotifyYouTubeMapper(
         val earlyExitThreshold = SpotifyMapper.earlyExitThreshold()
 
         for (song in songs) {
-            val score = SpotifyMapper.matchScorePrecomputed(
+            val breakdown = SpotifyMapper.scoreBreakdown(
                 precomputed = precomputed,
                 candidateTitle = song.title,
                 candidateArtist = song.artists.firstOrNull()?.name ?: "",
                 candidateDurationSec = song.duration,
             )
+            val score = breakdown.total
             val adjusted = score - variantPenalty(spotifyTitleLower, song.title)
 
             if (adjusted > bestAdjusted) {
@@ -189,6 +362,7 @@ class SpotifyYouTubeMapper(
                     albumTitle = song.album?.name,
                     explicit = song.explicit,
                     score = score,
+                    breakdown = breakdown,
                 )
                 // Early exit: if this match is excellent, skip remaining candidates
                 if (adjusted >= earlyExitThreshold) break
@@ -259,6 +433,7 @@ class SpotifyYouTubeMapper(
         val albumTitle: String?,
         val explicit: Boolean,
         val score: Double,
+        val breakdown: SpotifyMapper.ScoreBreakdown,
     )
 
     /**
@@ -335,7 +510,10 @@ class SpotifyYouTubeMapper(
     }
 
     companion object {
-        private const val MIN_MATCH_THRESHOLD = 0.35
+        private const val MIN_MATCH_THRESHOLD = MatchConfidenceGate.MIN_SCORE
+
+        /** Lower-cased fragments of errors that mean YouTube is rate limiting us. */
+        private val THROTTLE_MARKERS = listOf("429", "too many requests", "rate limit", "quota", "unusual traffic")
         private const val MEM_CACHE_MAX_SIZE = 512
 
         /** Per-marker ranking penalty for non-studio variants, capped by [MAX_VARIANT_PENALTY]. */

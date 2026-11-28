@@ -193,12 +193,19 @@ class PlayerConnection(
 
     val waitingForNetworkConnection = service.waitingForNetworkConnection
 
-    // Callback to check if playback changes should be blocked (e.g., Listen Together guest)
-    var shouldBlockPlaybackChanges: (() -> Boolean)? = null
+    // Listen Together hooks live on the service so every PlayerConnection and the media session agree.
+    var shouldBlockPlaybackChanges: (() -> Boolean)?
+        get() = service.listenTogetherPlaybackGuard
+        set(value) {
+            service.listenTogetherPlaybackGuard = value
+        }
 
-    // Flag to allow internal sync operations to bypass blocking (set by ListenTogetherManager)
-    @Volatile
-    var allowInternalSync: Boolean = false
+    // Lets ListenTogetherManager's own sync operations bypass the guest block
+    var allowInternalSync: Boolean
+        get() = service.listenTogetherInternalSync
+        set(value) {
+            service.listenTogetherInternalSync = value
+        }
 
     var onSkipPrevious: (() -> Unit)? = null
     var onSkipNext: (() -> Unit)? = null
@@ -431,7 +438,11 @@ class PlayerConnection(
         }
     }
 
-    var onRestartSong: (() -> Unit)? = null
+    var onRestartSong: (() -> Unit)?
+        get() = service.listenTogetherRestartSongHook
+        set(value) {
+            service.listenTogetherRestartSongHook = value
+        }
 
     fun seekToPrevious() {
         try {

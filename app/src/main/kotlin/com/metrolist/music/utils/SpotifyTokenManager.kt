@@ -38,9 +38,11 @@ object SpotifyTokenManager {
      * is expired, acquires the shared mutex and refreshes it via sp_dc cookie.
      * Only one refresh can happen at a time across the entire app.
      *
+     * @param force refresh even if the stored token has not reached its expiry, e.g. after the
+     * server rejected it with 401
      * @return true if a valid token is set on [Spotify.accessToken], false otherwise
      */
-    suspend fun ensureAuthenticated(): Boolean {
+    suspend fun ensureAuthenticated(force: Boolean = false): Boolean {
         val settings = dataStore.data.first()
         val accessToken = settings[SpotifyAccessTokenKey] ?: ""
         val expiry = settings[SpotifyTokenExpiryKey] ?: 0L
@@ -50,7 +52,7 @@ object SpotifyTokenManager {
             return false
         }
 
-        if (System.currentTimeMillis() < expiry) {
+        if (!force && System.currentTimeMillis() < expiry) {
             Spotify.accessToken = accessToken
             return true
         }
@@ -61,7 +63,8 @@ object SpotifyTokenManager {
             val freshToken = freshSettings[SpotifyAccessTokenKey] ?: ""
             val freshExpiry = freshSettings[SpotifyTokenExpiryKey] ?: 0L
 
-            if (freshToken.isNotEmpty() && System.currentTimeMillis() < freshExpiry) {
+            val refreshedMeanwhile = force && freshToken != accessToken
+            if (freshToken.isNotEmpty() && System.currentTimeMillis() < freshExpiry && (!force || refreshedMeanwhile)) {
                 Spotify.accessToken = freshToken
                 Timber.d("SpotifyTokenManager: token already refreshed by another caller")
                 return@withLock true

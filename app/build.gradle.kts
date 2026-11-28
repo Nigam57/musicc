@@ -35,8 +35,8 @@ android {
         applicationId = applicationIdOverride ?: "com.neuma.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.2.0"
         resValue("string", "app_name", appNameOverride ?: "Neuma")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -138,7 +138,7 @@ android {
                 ?: System.getenv("CRASH_REPORT_TOKEN") ?: ""
             buildConfigField("String", "CRASH_REPORT_TOKEN", "\"$crashToken\"")
             if (appNameOverride == null) {
-                resValue("string", "app_name", "Neuma Debug 1")
+                resValue("string", "app_name", "Neuma Debug")
             }
             signingConfig =
                 if (workflowDebugKeystoreFile != null) {
@@ -264,6 +264,9 @@ dependencies {
     implementation(libs.browser)
     implementation(libs.hilt.navigation)
     implementation(libs.datastore)
+    implementation(libs.work.runtime)
+    // QR codes for Listen Together invites (encoder only)
+    implementation(libs.zxing.core)
 
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)

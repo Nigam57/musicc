@@ -27,7 +27,7 @@ class ListenTogetherActionReceiver : BroadcastReceiver() {
             ListenTogetherClient.ACTION_REJECT_JOIN -> {
                 val userId = intent.getStringExtra(ListenTogetherClient.EXTRA_USER_ID) ?: return
                 scope.launch {
-                    client.rejectJoin(userId, null)
+                    client.rejectJoin(userId, ListenTogetherReasons.DECLINED)
                 }
             }
             ListenTogetherClient.ACTION_APPROVE_SUGGESTION -> {
@@ -38,8 +38,9 @@ class ListenTogetherActionReceiver : BroadcastReceiver() {
             }
             ListenTogetherClient.ACTION_REJECT_SUGGESTION -> {
                 val suggestionId = intent.getStringExtra(ListenTogetherClient.EXTRA_SUGGESTION_ID) ?: return
+                val trackId = client.pendingSuggestions.value.firstOrNull { it.suggestionId == suggestionId }?.trackInfo?.id
                 scope.launch {
-                    client.rejectSuggestion(suggestionId, null)
+                    client.rejectSuggestion(suggestionId, trackId?.let(ListenTogetherReasons::declinedSuggestion))
                 }
             }
         }

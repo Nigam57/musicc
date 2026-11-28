@@ -52,6 +52,7 @@ import com.metrolist.music.db.entities.PlaylistEntity
 import com.metrolist.music.db.entities.Song
 import com.metrolist.music.extensions.toMediaItem
 import com.metrolist.music.extensions.toggleRepeatMode
+import com.metrolist.music.listentogether.isGuestBlockedPlayerCommand
 import com.metrolist.music.models.PersistQueue
 import com.metrolist.music.models.toMediaMetadata
 import com.metrolist.music.utils.SpotifyTokenManager
@@ -110,6 +111,14 @@ constructor(
         private const val SPOTIFY_RESOLVE_TIMEOUT_MS = 30_000L
         private const val SPOTIFY_MAX_PLAYLIST_TRACKS = 100
         private const val YT_PLAYLISTS_TIMEOUT_MS = 8_000L
+
+        // Custom session commands that would change a Listen Together guest's playback
+        private val listenTogetherGuardedActions =
+            setOf(
+                MediaSessionConstants.ACTION_TOGGLE_START_RADIO,
+                MediaSessionConstants.ACTION_TOGGLE_SHUFFLE,
+                MediaSessionConstants.ACTION_TOGGLE_REPEAT_MODE,
+            )
     }
 
     override fun onConnect(
@@ -157,6 +166,10 @@ constructor(
             Timber.tag(TAG).w("Rejected %s from %s", customCommand.customAction, controller.packageName)
             return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
         }
+        if (customCommand.customAction in listenTogetherGuardedActions && isListenTogetherGuest()) {
+            Timber.tag(TAG).d("Rejected %s: Listen Together guest", customCommand.customAction)
+            return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+        }
         when (customCommand.customAction) {
             MediaSessionConstants.ACTION_TOGGLE_LIKE -> toggleLike()
             MediaSessionConstants.ACTION_TOGGLE_START_RADIO -> toggleStartRadio()
@@ -169,6 +182,25 @@ constructor(
         }
         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
     }
+
+    /**
+     * Listen Together guests follow the host, so play/pause/seek/skip from the notification, lock
+     * screen, Bluetooth or Android Auto are refused here. The app's own UI talks to the player
+     * directly and is guarded by PlayerConnection instead.
+     */
+    override fun onPlayerCommandRequest(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        playerCommand: Int,
+    ): Int {
+        if (isGuestBlockedPlayerCommand(playerCommand) && isListenTogetherGuest()) {
+            Timber.tag(TAG).d("Rejected player command %d from %s: Listen Together guest", playerCommand, controller.packageName)
+            return SessionError.ERROR_PERMISSION_DENIED
+        }
+        return super.onPlayerCommandRequest(session, controller, playerCommand)
+    }
+
+    private fun isListenTogetherGuest(): Boolean = ::service.isInitialized && service.isListenTogetherGuestBlocked()
 
     /**
      * Supplies the queue to resume from when the player is empty, for example when the system

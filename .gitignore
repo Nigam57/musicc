@@ -153,3 +153,6 @@ docs/.obsidian/
 !/docs/index.html
 AGENTS.md
 RESYNC_PLAN.md
+
+# Local copy of old app build outputs; its generated config can contain secrets.
+app/build_old/

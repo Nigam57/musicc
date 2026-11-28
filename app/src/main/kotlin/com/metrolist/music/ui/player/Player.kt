@@ -150,7 +150,6 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import com.metrolist.music.LocalDatabase
 import com.metrolist.music.LocalDownloadUtil
-import com.metrolist.music.LocalListenTogetherManager
 import com.metrolist.music.LocalPlayerConnection
 import com.metrolist.music.R
 import com.metrolist.music.utils.songShareUrl
@@ -178,7 +177,7 @@ import com.metrolist.music.db.entities.LyricsEntity
 import com.metrolist.music.extensions.metadata
 import com.metrolist.music.extensions.togglePlayPause
 import com.metrolist.music.extensions.toggleRepeatMode
-import com.metrolist.music.listentogether.RoomRole
+import com.metrolist.music.ui.component.listentogether.rememberOpenListenTogether
 import com.metrolist.music.models.MediaMetadata
 import com.metrolist.music.ui.component.BottomSheet
 import com.metrolist.music.ui.component.BottomSheetState
@@ -344,9 +343,17 @@ fun BottomSheetPlayer(
     val squigglySlider by rememberPreference(SquigglySliderKey, defaultValue = false)
 
     // Listen Together state (reactive)
-    val listenTogetherManager = LocalListenTogetherManager.current
-    val listenTogetherRoleState = listenTogetherManager?.role?.collectAsStateWithLifecycle(initialValue = RoomRole.NONE)
-    val isListenTogetherGuest = listenTogetherRoleState?.value == RoomRole.GUEST
+    val isListenTogetherGuest = rememberIsListenTogetherGuest()
+    val explainBlockedControl = rememberGuestControlGate()
+    val blockedDescription = if (isListenTogetherGuest) guestBlockedDescription(rememberRoomHostName()) else null
+    val openListenTogether = rememberOpenListenTogether()
+    val openRoom: () -> Unit =
+        remember(state, openListenTogether) {
+            {
+                state.collapseSoft()
+                openListenTogether()
+            }
+        }
 
     // Cast state - safely access castConnectionHandler to prevent crashes during service lifecycle changes
     val castHandler =
@@ -1461,6 +1468,8 @@ fun BottomSheetPlayer(
                 sliderStyle = sliderStyle,
                 squigglySlider = squigglySlider,
                 isListenTogetherGuest = isListenTogetherGuest,
+                onBlockedSeek = { explainBlockedControl(GuestControl.SEEK) },
+                blockedDescription = blockedDescription,
                 isCasting = isCasting,
                 effectiveIsPlaying = effectiveIsPlaying,
                 playerBackground = playerBackground,
@@ -1579,8 +1588,10 @@ fun BottomSheetPlayer(
                             )
 
                             FilledIconButton(
-                                onClick = playerConnection::seekToPrevious,
-                                enabled = canSkipPrevious && !isListenTogetherGuest,
+                                onClick = {
+                                    if (isListenTogetherGuest) explainBlockedControl(GuestControl.SKIP) else playerConnection.seekToPrevious()
+                                },
+                                enabled = canSkipPrevious || isListenTogetherGuest,
                                 shape = RoundedCornerShape(50),
                                 interactionSource = backInteractionSource,
                                 colors =
@@ -1591,7 +1602,9 @@ fun BottomSheetPlayer(
                                 modifier =
                                     Modifier
                                         .height(68.dp)
-                                        .weight(backButtonWeight),
+                                        .weight(backButtonWeight)
+                                        .guestBlocked(blockedDescription)
+                                        .alpha(if (isListenTogetherGuest) GUEST_BLOCKED_ALPHA else 1f),
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.skip_previous),
@@ -1667,8 +1680,10 @@ fun BottomSheetPlayer(
                             Spacer(modifier = Modifier.width(8.dp))
 
                             FilledIconButton(
-                                onClick = playerConnection::seekToNext,
-                                enabled = canSkipNext && !isListenTogetherGuest,
+                                onClick = {
+                                    if (isListenTogetherGuest) explainBlockedControl(GuestControl.SKIP) else playerConnection.seekToNext()
+                                },
+                                enabled = canSkipNext || isListenTogetherGuest,
                                 shape = RoundedCornerShape(50),
                                 interactionSource = nextInteractionSource,
                                 colors =
@@ -1679,7 +1694,9 @@ fun BottomSheetPlayer(
                                 modifier =
                                     Modifier
                                         .height(68.dp)
-                                        .weight(nextButtonWeight),
+                                        .weight(nextButtonWeight)
+                                        .guestBlocked(blockedDescription)
+                                        .alpha(if (isListenTogetherGuest) GUEST_BLOCKED_ALPHA else 1f),
                             ) {
                                 Icon(
                                     painter = painterResource(R.drawable.skip_next),
@@ -1708,15 +1725,23 @@ fun BottomSheetPlayer(
                                     modifier =
                                         Modifier
                                             .playerButtonSemantics(repeatModeDescription(repeatMode))
+                                            .guestBlocked(blockedDescription)
                                             .size(32.dp)
                                             .padding(4.dp)
                                             .align(Alignment.Center)
                                             .alpha(
-                                                if (isListenTogetherGuest || repeatMode == Player.REPEAT_MODE_OFF) 0.5f else 1f,
+                                                when {
+                                                    isListenTogetherGuest -> GUEST_BLOCKED_ALPHA
+                                                    repeatMode == Player.REPEAT_MODE_OFF -> 0.5f
+                                                    else -> 1f
+                                                },
                                             ),
-                                    enabled = !isListenTogetherGuest,
                                     onClick = {
-                                        playerConnection.player.toggleRepeatMode()
+                                        if (isListenTogetherGuest) {
+                                            explainBlockedControl(GuestControl.SHUFFLE_REPEAT)
+                                        } else {
+                                            playerConnection.player.toggleRepeatMode()
+                                        }
                                     },
                                 )
                             }
@@ -1724,15 +1749,18 @@ fun BottomSheetPlayer(
                             Box(modifier = Modifier.weight(1f)) {
                                 ResizableIconButton(
                                     icon = R.drawable.skip_previous,
-                                    enabled = canSkipPrevious && !isListenTogetherGuest,
+                                    enabled = canSkipPrevious || isListenTogetherGuest,
                                     color = TextBackgroundColor,
                                     modifier =
                                         Modifier
                                             .playerButtonSemantics(stringResource(R.string.previous))
+                                            .guestBlocked(blockedDescription)
                                             .size(32.dp)
                                             .align(Alignment.Center)
-                                            .alpha(if (isListenTogetherGuest) 0.5f else 1f),
-                                    onClick = playerConnection::seekToPrevious,
+                                            .alpha(if (isListenTogetherGuest) GUEST_BLOCKED_ALPHA else 1f),
+                                    onClick = {
+                                        if (isListenTogetherGuest) explainBlockedControl(GuestControl.SKIP) else playerConnection.seekToPrevious()
+                                    },
                                 )
                             }
 
@@ -1799,15 +1827,18 @@ fun BottomSheetPlayer(
                             Box(modifier = Modifier.weight(1f)) {
                                 ResizableIconButton(
                                     icon = R.drawable.skip_next,
-                                    enabled = canSkipNext && !isListenTogetherGuest,
+                                    enabled = canSkipNext || isListenTogetherGuest,
                                     color = TextBackgroundColor,
                                     modifier =
                                         Modifier
                                             .playerButtonSemantics(stringResource(R.string.next))
+                                            .guestBlocked(blockedDescription)
                                             .size(32.dp)
                                             .align(Alignment.Center)
-                                            .alpha(if (isListenTogetherGuest) 0.5f else 1f),
-                                    onClick = playerConnection::seekToNext,
+                                            .alpha(if (isListenTogetherGuest) GUEST_BLOCKED_ALPHA else 1f),
+                                    onClick = {
+                                        if (isListenTogetherGuest) explainBlockedControl(GuestControl.SKIP) else playerConnection.seekToNext()
+                                    },
                                 )
                             }
 
@@ -1882,6 +1913,7 @@ fun BottomSheetPlayer(
                                     isPlayerExpanded = isExpandedProvider,
                                     isLandscape = true,
                                     isListenTogetherGuest = isListenTogetherGuest,
+                                    onOpenRoom = openRoom,
                                 )
                             }
                         }
@@ -1944,6 +1976,7 @@ fun BottomSheetPlayer(
                                     modifier = Modifier.nestedScroll(state.preUpPostDownNestedScrollConnection),
                                     isPlayerExpanded = isExpandedProvider,
                                     isListenTogetherGuest = isListenTogetherGuest,
+                                    onOpenRoom = openRoom,
                                 )
                             }
                         }
@@ -2284,6 +2317,8 @@ private fun PlayerSeekSlider(
     sliderStyle: SliderStyle,
     squigglySlider: Boolean,
     isListenTogetherGuest: Boolean,
+    onBlockedSeek: () -> Unit,
+    blockedDescription: String?,
     isCasting: Boolean,
     effectiveIsPlaying: Boolean,
     playerBackground: PlayerBackgroundStyle,
@@ -2301,6 +2336,28 @@ private fun PlayerSeekSlider(
             positionState.longValue = it
         }
         sliderPosition = null
+    }
+
+    // Guests get a thumbless track that reads as progress, not as a control; touching it explains.
+    if (isListenTogetherGuest) {
+        Slider(
+            value = effectivePosition.toFloat(),
+            valueRange = valueRange,
+            onValueChange = { onBlockedSeek() },
+            thumb = { Spacer(modifier = Modifier.size(0.dp)) },
+            track = { sliderState ->
+                BufferedSlimSliderTrack(
+                    sliderState = sliderState,
+                    bufferedFraction = bufferedFractionProvider(),
+                    colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
+                )
+            },
+            modifier =
+                Modifier
+                    .padding(horizontal = PlayerHorizontalPadding)
+                    .guestBlocked(blockedDescription),
+        )
+        return
     }
 
     when (sliderStyle) {

@@ -6,7 +6,6 @@
 package com.metrolist.music.listentogether
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 
 @Serializable
 data class ListenTogetherServer(
@@ -17,25 +16,27 @@ data class ListenTogetherServer(
 )
 
 object ListenTogetherServers {
-    private const val ServersJson = """
-        [
-          {
-            "name": "The Meowery",
-            "url": "wss://metroserverx.meowery.eu/ws",
-            "location": "Poland",
-            "operator": "Nyx"
-          }
-        ]
-    """
+    val neuma =
+        ListenTogetherServer(
+            name = "Neuma",
+            url = NeumaRoomServer.WEBSOCKET_URL,
+            location = "Cloudflare",
+            operator = "Neuma",
+        )
 
-    private val json = Json { ignoreUnknownKeys = true }
+    /** Metrolist's public server, kept as a selectable legacy option. */
+    val metrolistLegacy =
+        ListenTogetherServer(
+            name = "The Meowery (Metrolist)",
+            url = "wss://metroserverx.meowery.eu/ws",
+            location = "Poland",
+            operator = "Nyx",
+        )
 
-    val servers: List<ListenTogetherServer> by lazy {
-        json.decodeFromString(ServersJson)
-    }
+    val servers: List<ListenTogetherServer> = listOf(neuma, metrolistLegacy)
 
     val defaultServerUrl: String
-        get() = servers.first().url
+        get() = neuma.url
 
     fun findByUrl(url: String): ListenTogetherServer? = servers.firstOrNull { it.url == url }
 }

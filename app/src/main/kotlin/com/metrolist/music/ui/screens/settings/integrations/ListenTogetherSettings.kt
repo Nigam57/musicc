@@ -6,15 +6,11 @@
 package com.metrolist.music.ui.screens.settings.integrations
 
 import android.widget.Toast
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -30,20 +26,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -53,118 +44,73 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import com.metrolist.music.LocalListenTogetherManager
 import com.metrolist.music.LocalPlayerAwareWindowInsets
 import com.metrolist.music.R
+import com.metrolist.music.constants.AccountNameKey
 import com.metrolist.music.constants.ListenTogetherAutoApprovalKey
 import com.metrolist.music.constants.ListenTogetherAutoApproveSuggestionsKey
 import com.metrolist.music.constants.ListenTogetherServerUrlKey
 import com.metrolist.music.constants.ListenTogetherSyncVolumeKey
 import com.metrolist.music.constants.ListenTogetherUsernameKey
-import com.metrolist.music.LocalListenTogetherManager
-import com.metrolist.music.listentogether.ConnectionState
-import com.metrolist.music.listentogether.ListenTogetherEvent
 import com.metrolist.music.listentogether.ListenTogetherServer
 import com.metrolist.music.listentogether.ListenTogetherServers
 import com.metrolist.music.listentogether.LogEntry
 import com.metrolist.music.listentogether.LogLevel
-import com.metrolist.music.listentogether.RoomRole
 import com.metrolist.music.ui.component.DefaultDialog
 import com.metrolist.music.ui.component.IconButton
-import com.metrolist.music.ui.component.IntegrationCard
-import com.metrolist.music.ui.component.IntegrationCardItem
+import com.metrolist.music.ui.component.Material3SettingsGroup
+import com.metrolist.music.ui.component.Material3SettingsItem
+import com.metrolist.music.ui.component.listentogether.DisplayNameSheet
+import com.metrolist.music.ui.component.listentogether.LocalListenTogetherFeedback
 import com.metrolist.music.ui.utils.backToMain
 import com.metrolist.music.utils.rememberPreference
-import kotlinx.coroutines.flow.collectLatest
-import androidx.compose.animation.core.spring
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ListenTogetherSettings(navController: NavController) {
     val manager = LocalListenTogetherManager.current ?: return
-    val context = LocalContext.current
-    val cannotEditUsernameInRoomStr = stringResource(R.string.listen_together_cannot_edit_username_in_room)
-    val coroutineScope = rememberCoroutineScope()
+    val feedback = LocalListenTogetherFeedback.current
+    val cannotEditNameInRoom = stringResource(R.string.listen_together_cannot_edit_username_in_room)
 
-    val connectionState by manager.connectionState.collectAsStateWithLifecycle()
     val roomState by manager.roomState.collectAsStateWithLifecycle()
-    val role by manager.role.collectAsStateWithLifecycle()
-    val pendingJoinRequests by manager.pendingJoinRequests.collectAsStateWithLifecycle()
     val logs by manager.logs.collectAsStateWithLifecycle()
     val blockedUsernames by manager.blockedUsernames.collectAsStateWithLifecycle()
 
     val servers = remember { ListenTogetherServers.servers }
     var serverUrl by rememberPreference(ListenTogetherServerUrlKey, ListenTogetherServers.defaultServerUrl)
     var username by rememberPreference(ListenTogetherUsernameKey, "")
+    val accountName by rememberPreference(AccountNameKey, "")
     var autoApprovalJoins by rememberPreference(ListenTogetherAutoApprovalKey, false)
     var autoApproveSuggestions by rememberPreference(ListenTogetherAutoApproveSuggestionsKey, false)
     var syncHostVolume by rememberPreference(ListenTogetherSyncVolumeKey, true)
 
     var showServerUrlDialog by rememberSaveable { mutableStateOf(false) }
-    var showUsernameDialog by rememberSaveable { mutableStateOf(false) }
-    var showCreateRoomDialog by rememberSaveable { mutableStateOf(false) }
-    var showJoinRoomDialog by rememberSaveable { mutableStateOf(false) }
+    var showNameSheet by rememberSaveable { mutableStateOf(false) }
     var showLogsDialog by rememberSaveable { mutableStateOf(false) }
     var showBlockedUsersDialog by rememberSaveable { mutableStateOf(false) }
-    var roomCodeInput by rememberSaveable { mutableStateOf("") }
 
-    // Handle events
-    LaunchedEffect(Unit) {
-        manager.events.collectLatest { event ->
-            when (event) {
-                is ListenTogetherEvent.RoomCreated -> {
-                    // Room created toast is shown globally by the client
-                }
+    val displayName = username.ifBlank { accountName }
 
-                is ListenTogetherEvent.JoinApproved -> {
-                    Toast.makeText(context, "Joined room: ${event.roomCode}", Toast.LENGTH_SHORT).show()
-                }
-
-                is ListenTogetherEvent.JoinRejected -> {
-                    Toast.makeText(context, "Join rejected: ${event.reason}", Toast.LENGTH_SHORT).show()
-                }
-
-                is ListenTogetherEvent.JoinRequestReceived -> {
-                    Toast.makeText(context, "${event.username} wants to join", Toast.LENGTH_SHORT).show()
-                }
-
-                is ListenTogetherEvent.Kicked -> {
-                    Toast.makeText(context, "Kicked: ${event.reason}", Toast.LENGTH_SHORT).show()
-                }
-
-                is ListenTogetherEvent.ConnectionError -> {
-                    Toast.makeText(context, "Connection error: ${event.error}", Toast.LENGTH_SHORT).show()
-                }
-
-                is ListenTogetherEvent.ServerError -> {
-                    Toast.makeText(context, "Error: ${event.message}", Toast.LENGTH_SHORT).show()
-                }
-
-                else -> {}
-            }
-        }
-    }
-
-    // Dialogs
     if (showServerUrlDialog) {
         ServerChooserDialog(
             servers = servers,
@@ -181,155 +127,15 @@ fun ListenTogetherSettings(navController: NavController) {
         )
     }
 
-    if (showUsernameDialog) {
-        var tempUsername by rememberSaveable(showUsernameDialog) { mutableStateOf(username) }
-
-        DefaultDialog(
-            onDismiss = { showUsernameDialog = false },
-            icon = { Icon(painterResource(R.drawable.person), contentDescription = null) },
-            title = { Text(stringResource(R.string.listen_together_username)) },
-            buttons = {
-                TextButton(onClick = {
-                    username = ""
-                    showUsernameDialog = false
-                }) {
-                    Text(stringResource(R.string.reset))
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(onClick = {
-                    username = tempUsername.trim()
-                    showUsernameDialog = false
-                }) {
-                    Text(stringResource(android.R.string.ok))
-                }
+    if (showNameSheet) {
+        DisplayNameSheet(
+            initialName = displayName,
+            onDismiss = { showNameSheet = false },
+            onConfirm = { name ->
+                username = name
+                showNameSheet = false
             },
-        ) {
-            OutlinedTextField(
-                value = tempUsername,
-                onValueChange = { tempUsername = it },
-                label = { Text(stringResource(R.string.listen_together_username)) },
-                leadingIcon = {
-                    Icon(painterResource(R.drawable.person), contentDescription = null)
-                },
-                trailingIcon = {
-                    if (tempUsername.isNotBlank()) {
-                        IconButton(onClick = { tempUsername = "" }, onLongClick = {}) {
-                            Icon(painterResource(R.drawable.close), contentDescription = null)
-                        }
-                    }
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-
-    if (showCreateRoomDialog) {
-        var createUsername by rememberSaveable(showCreateRoomDialog) { mutableStateOf(username) }
-
-        DefaultDialog(
-            onDismiss = { showCreateRoomDialog = false },
-            icon = { Icon(painterResource(R.drawable.add), contentDescription = null) },
-            title = { Text(stringResource(R.string.listen_together_create_room)) },
-            buttons = {
-                TextButton(onClick = { showCreateRoomDialog = false }) {
-                    Text(stringResource(android.R.string.cancel))
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        val finalUsername = createUsername.trim()
-                        if (finalUsername.isNotBlank()) {
-                            username = finalUsername
-                            manager.createRoom(finalUsername)
-                            showCreateRoomDialog = false
-                        } else {
-                            Toast.makeText(context, R.string.error_username_empty, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    enabled = createUsername.trim().isNotBlank(),
-                ) {
-                    Text(stringResource(R.string.create))
-                }
-            },
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.listen_together_create_room_desc),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = createUsername,
-                    onValueChange = { createUsername = it },
-                    label = { Text(stringResource(R.string.listen_together_username)) },
-                    leadingIcon = {
-                        Icon(painterResource(R.drawable.person), contentDescription = null)
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-
-    if (showJoinRoomDialog) {
-        var joinUsername by rememberSaveable(showJoinRoomDialog) { mutableStateOf(username) }
-
-        DefaultDialog(
-            onDismiss = { showJoinRoomDialog = false },
-            icon = { Icon(painterResource(R.drawable.group_add), contentDescription = null) },
-            title = { Text(stringResource(R.string.listen_together_join_room)) },
-            buttons = {
-                TextButton(onClick = { showJoinRoomDialog = false }) {
-                    Text(stringResource(android.R.string.cancel))
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        val finalUsername = joinUsername.trim()
-                        if (finalUsername.isNotBlank() && roomCodeInput.length == 8) {
-                            username = finalUsername
-                            manager.joinRoom(roomCodeInput, finalUsername)
-                            showJoinRoomDialog = false
-                            roomCodeInput = ""
-                        } else {
-                            Toast.makeText(context, R.string.error_username_empty, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    enabled = joinUsername.trim().isNotBlank() && roomCodeInput.length == 8,
-                ) {
-                    Text(stringResource(R.string.join))
-                }
-            },
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedTextField(
-                    value = joinUsername,
-                    onValueChange = { joinUsername = it },
-                    label = { Text(stringResource(R.string.listen_together_username)) },
-                    leadingIcon = {
-                        Icon(painterResource(R.drawable.person), contentDescription = null)
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = roomCodeInput,
-                    onValueChange = { roomCodeInput = it.uppercase().filter { c -> c.isLetterOrDigit() }.take(8) },
-                    label = { Text(stringResource(R.string.listen_together_room_code)) },
-                    leadingIcon = {
-                        Icon(painterResource(R.drawable.key), contentDescription = null)
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
+        )
     }
 
     if (showLogsDialog) {
@@ -348,162 +154,111 @@ fun ListenTogetherSettings(navController: NavController) {
         )
     }
 
+    val selectedServer = remember(serverUrl) { ListenTogetherServers.findByUrl(serverUrl) }
+
     Column(
         Modifier
             .windowInsetsPadding(LocalPlayerAwareWindowInsets.current.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             .verticalScroll(rememberScrollState()),
     ) {
-        Spacer(
-            Modifier.windowInsetsPadding(
-                LocalPlayerAwareWindowInsets.current.only(WindowInsetsSides.Top),
-            ),
-        )
+        Spacer(Modifier.windowInsetsPadding(LocalPlayerAwareWindowInsets.current.only(WindowInsetsSides.Top)))
 
-        // Settings section using IntegrationCard
-        val selectedServer = remember(serverUrl) { ListenTogetherServers.findByUrl(serverUrl) }
-
-        Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-            IntegrationCard(
-                title = stringResource(R.string.settings),
+        Column(
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Material3SettingsGroup(
+                title = stringResource(R.string.lt_settings_you),
                 items =
                     listOf(
-                        IntegrationCardItem(
+                        Material3SettingsItem(
                             icon = painterResource(R.drawable.person),
+                            title = { Text(stringResource(R.string.lt_display_name)) },
+                            description = { Text(displayName.ifEmpty { stringResource(R.string.not_set) }) },
+                            onClick = {
+                                if (roomState == null) showNameSheet = true else feedback?.announce(cannotEditNameInRoom)
+                            },
+                        ),
+                    ),
+            )
+
+            Material3SettingsGroup(
+                title = stringResource(R.string.lt_settings_rooms_you_start),
+                items =
+                    listOf(
+                        Material3SettingsItem(
+                            icon = painterResource(R.drawable.group_add),
+                            title = { Text(stringResource(R.string.listen_together_auto_approval_joins)) },
+                            description = { Text(stringResource(R.string.listen_together_auto_approval_joins_desc)) },
+                            trailingContent = { SettingSwitch(checked = autoApprovalJoins) },
+                            onClick = { autoApprovalJoins = !autoApprovalJoins },
+                        ),
+                        Material3SettingsItem(
+                            icon = painterResource(R.drawable.queue_music),
+                            title = { Text(stringResource(R.string.listen_together_auto_approval_suggestions)) },
+                            description = { Text(stringResource(R.string.listen_together_auto_approval_suggestions_desc)) },
+                            trailingContent = { SettingSwitch(checked = autoApproveSuggestions) },
+                            onClick = { autoApproveSuggestions = !autoApproveSuggestions },
+                        ),
+                    ),
+            )
+
+            Material3SettingsGroup(
+                title = stringResource(R.string.lt_settings_others_rooms),
+                items =
+                    listOf(
+                        Material3SettingsItem(
+                            icon = painterResource(R.drawable.volume_up),
+                            title = { Text(stringResource(R.string.lt_follow_the_host_volume)) },
+                            description = { Text(stringResource(R.string.lt_follow_host_volume_desc)) },
+                            trailingContent = { SettingSwitch(checked = syncHostVolume) },
+                            onClick = { syncHostVolume = !syncHostVolume },
+                        ),
+                    ),
+            )
+
+            Material3SettingsGroup(
+                title = stringResource(R.string.lt_settings_privacy),
+                items =
+                    listOf(
+                        Material3SettingsItem(
+                            icon = painterResource(R.drawable.lock),
                             title = { Text(stringResource(R.string.listen_together_blocked_users)) },
                             description = {
                                 Text(
                                     if (blockedUsernames.isNotEmpty()) {
-                                        stringResource(R.string.listen_together_blocked_users_count, blockedUsernames.size)
+                                        pluralStringResource(R.plurals.lt_blocked_people, blockedUsernames.size, blockedUsernames.size)
                                     } else {
                                         stringResource(R.string.listen_together_no_blocked_users)
                                     },
                                 )
                             },
-                            onClick =
-                                if (blockedUsernames.isNotEmpty()) {
-                                    { showBlockedUsersDialog = true }
-                                } else {
-                                    null
-                                },
+                            enabled = blockedUsernames.isNotEmpty(),
+                            onClick = { showBlockedUsersDialog = true },
                         ),
-                        IntegrationCardItem(
+                    ),
+            )
+
+            Material3SettingsGroup(
+                title = stringResource(R.string.lt_settings_advanced),
+                items =
+                    listOf(
+                        Material3SettingsItem(
                             icon = painterResource(R.drawable.cloud),
                             title = { Text(stringResource(R.string.listen_together_server_url)) },
                             description = {
                                 Text(
-                                    selectedServer?.let { server ->
-                                        "${server.name} - ${server.location}"
-                                    } ?: serverUrl,
+                                    selectedServer?.let { server -> "${server.name} - ${server.location}" } ?: serverUrl,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             },
                             onClick = { showServerUrlDialog = true },
                         ),
-                        IntegrationCardItem(
-                            icon = painterResource(R.drawable.person),
-                            title = { Text(stringResource(R.string.listen_together_username)) },
-                            description = {
-                                Text(username.ifEmpty { stringResource(R.string.not_set) })
-                            },
-                            onClick =
-                                if (roomState == null) {
-                                    { showUsernameDialog = true }
-                                } else {
-                                    {
-                                        Toast
-                                            .makeText(
-                                                context,
-                                                cannotEditUsernameInRoomStr,
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                    }
-                                },
-                        ),
-                        IntegrationCardItem(
-                            icon = painterResource(R.drawable.done),
-                            title = { Text(stringResource(R.string.listen_together_auto_approval_joins)) },
-                            description = {
-                                Text(stringResource(R.string.listen_together_auto_approval_joins_desc))
-                            },
-                            trailingContent = {
-                                Switch(
-                                    checked = autoApprovalJoins,
-                                    onCheckedChange = { autoApprovalJoins = it },
-                                    // Only disable for guests in a room (hosts can always change)
-                                    enabled = roomState == null || role != RoomRole.GUEST,
-                                    thumbContent = {
-                                        Icon(
-                                            painter =
-                                                painterResource(
-                                                    id = if (autoApprovalJoins) R.drawable.check else R.drawable.close,
-                                                ),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(SwitchDefaults.IconSize),
-                                        )
-                                    },
-                                )
-                            },
-                            // Allow clicking to see disabled state, but only change if enabled
-                            onClick = { if (roomState == null || role != RoomRole.GUEST) autoApprovalJoins = !autoApprovalJoins },
-                        ),
-                        IntegrationCardItem(
-                            icon = painterResource(R.drawable.done),
-                            title = { Text(stringResource(R.string.listen_together_auto_approval_suggestions)) },
-                            description = {
-                                Text(stringResource(R.string.listen_together_auto_approval_suggestions_desc))
-                            },
-                            trailingContent = {
-                                Switch(
-                                    checked = autoApproveSuggestions,
-                                    onCheckedChange = { autoApproveSuggestions = it },
-                                    // Only disable for guests in a room (hosts can always change)
-                                    enabled = roomState == null || role != RoomRole.GUEST,
-                                    thumbContent = {
-                                        Icon(
-                                            painter =
-                                                painterResource(
-                                                    id = if (autoApproveSuggestions) R.drawable.check else R.drawable.close,
-                                                ),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(SwitchDefaults.IconSize),
-                                        )
-                                    },
-                                )
-                            },
-                            // Allow clicking to see disabled state, but only change if enabled
-                            onClick = { if (roomState == null || role != RoomRole.GUEST) autoApproveSuggestions = !autoApproveSuggestions },
-                        ),
-                        IntegrationCardItem(
-                            icon = painterResource(R.drawable.volume_up),
-                            title = { Text(stringResource(R.string.listen_together_sync_volume)) },
-                            description = {
-                                Text(stringResource(R.string.listen_together_sync_volume_desc))
-                            },
-                            trailingContent = {
-                                Switch(
-                                    checked = syncHostVolume,
-                                    onCheckedChange = { syncHostVolume = it },
-                                    thumbContent = {
-                                        Icon(
-                                            painter =
-                                                painterResource(
-                                                    id = if (syncHostVolume) R.drawable.check else R.drawable.close,
-                                                ),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(SwitchDefaults.IconSize),
-                                        )
-                                    },
-                                )
-                            },
-                            onClick = { syncHostVolume = !syncHostVolume },
-                        ),
-                        IntegrationCardItem(
+                        Material3SettingsItem(
                             icon = painterResource(R.drawable.bug_report),
                             title = { Text(stringResource(R.string.listen_together_view_logs)) },
-                            description = {
-                                Text(stringResource(R.string.listen_together_view_logs_desc))
-                            },
+                            description = { Text(stringResource(R.string.listen_together_view_logs_desc)) },
                             onClick = { showLogsDialog = true },
                         ),
                     ),
@@ -522,9 +277,25 @@ fun ListenTogetherSettings(navController: NavController) {
             ) {
                 Icon(
                     painterResource(R.drawable.arrow_back),
-                    contentDescription = null,
+                    contentDescription = stringResource(R.string.lt_back),
                 )
             }
+        },
+    )
+}
+
+/** The row itself toggles the value, so the switch is display-only and not a second target. */
+@Composable
+private fun SettingSwitch(checked: Boolean) {
+    Switch(
+        checked = checked,
+        onCheckedChange = null,
+        thumbContent = {
+            Icon(
+                painter = painterResource(if (checked) R.drawable.check else R.drawable.close),
+                contentDescription = null,
+                modifier = Modifier.size(SwitchDefaults.IconSize),
+            )
         },
     )
 }
