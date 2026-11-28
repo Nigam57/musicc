@@ -94,33 +94,31 @@ object Updater {
             val downloadUrl = asset.getString("browser_download_url")
             val size = asset.getLong("size")
             
-            // Parse architecture and variant from filename
-            val (arch, variant) = when {
-                // Exact names first: the Cast build also starts with "Neuma-".
-                name == "Neuma-with-Google-Cast.apk" -> "universal" to "gms"
-                name == "Neuma.apk" -> "universal" to "foss"
-                name.startsWith("Neuma-") -> "universal" to "foss"
-                name.startsWith("app-") && name.endsWith("-release.apk") -> {
-                    val arch = name.removePrefix("app-").removeSuffix("-release.apk")
-                    arch to "foss"
-                }
-                name.startsWith("app-") && name.endsWith("-with-Google-Cast.apk") -> {
-                    val arch = name.removePrefix("app-").removeSuffix("-with-Google-Cast.apk")
-                    arch to "gms"
-                }
-                name.startsWith("app-") && name.endsWith("-debug.apk") -> {
-                    val arch = name.removePrefix("app-").removeSuffix("-debug.apk")
-                    arch to "foss"
-                }
-                else -> null to null
-            }
-            
-            if (arch != null && variant != null) {
-                assets.add(ReleaseAsset(name, downloadUrl, size, arch, variant))
-            }
+            val (arch, variant) = assetTarget(name) ?: continue
+            assets.add(ReleaseAsset(name, downloadUrl, size, arch, variant))
         }
-        
+
         return assets
+    }
+
+    /**
+     * Maps a release asset file name to the (architecture, variant) build it is for, or null
+     * when it is not an installable build for any updater-enabled variant.
+     */
+    internal fun assetTarget(name: String): Pair<String, String>? = when {
+        // Exact names first: the Cast and Izzy builds also start with "Neuma-".
+        name == "Neuma-with-Google-Cast.apk" -> "universal" to "gms"
+        name == "Neuma.apk" -> "universal" to "foss"
+        // The Izzy build has the updater disabled; offering it would strand the user.
+        name == "Neuma-izzy.apk" -> "universal" to "izzy"
+        name.startsWith("Neuma-") -> "universal" to "foss"
+        name.startsWith("app-") && name.endsWith("-release.apk") ->
+            name.removePrefix("app-").removeSuffix("-release.apk") to "foss"
+        name.startsWith("app-") && name.endsWith("-with-Google-Cast.apk") ->
+            name.removePrefix("app-").removeSuffix("-with-Google-Cast.apk") to "gms"
+        name.startsWith("app-") && name.endsWith("-debug.apk") ->
+            name.removePrefix("app-").removeSuffix("-debug.apk") to "foss"
+        else -> null
     }
 
     /**

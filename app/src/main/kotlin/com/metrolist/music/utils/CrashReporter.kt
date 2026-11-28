@@ -305,8 +305,11 @@ object CrashReporter {
 
     private fun looksLikeToken(value: String): Boolean {
         if (value.length < 24) return false
-        // Heuristic: must contain mixed case OR digits + letters, and not be a known
-        // package-style identifier (which won't trigger TOKEN_REGEX anyway).
+        // Letters-only runs are camelCase code identifiers (e.g. throwRemoteServiceException);
+        // redacting them strips method names from stack traces. Opaque tokens carry digits or
+        // base64 symbols.
+        if (value.all { it.isLetter() || it == '_' }) return false
+        // Heuristic: must contain mixed case OR digits + letters.
         val hasUpper = value.any { it.isUpperCase() }
         val hasLower = value.any { it.isLowerCase() }
         val hasDigit = value.any { it.isDigit() }

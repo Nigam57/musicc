@@ -112,6 +112,14 @@ class CrashReporterIssueLinkTest {
     }
 
     @Test
+    fun `long method names in stack traces are kept`() {
+        val frame = "at android.app.ActivityThread.throwRemoteServiceException(ActivityThread.java:2513)"
+
+        assertTrue(CrashReporter.sanitize(frame).contains("throwRemoteServiceException"))
+        assertFalse(CrashReporter.sanitize("token=github_pat_11ABCDEFG0123456789abcdef").contains("github_pat_11"))
+    }
+
+    @Test
     fun `sanitized report text does not leak tokens into the link`() {
         val secret = "AbCdEfGhIjKlMnOpQrStUvWx1234"
         val body = CrashReporter.sanitize("java.lang.IllegalStateException: token=$secret at /data/data/pkg/files/a")

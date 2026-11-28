@@ -492,7 +492,11 @@ class MainActivity : ComponentActivity() {
 
                         Updater.checkForUpdate().onSuccess { (releaseInfo, hasUpdate) ->
                             if (releaseInfo != null) {
-                                onLatestVersionNameChange(releaseInfo.versionName)
+                                // Screens show "update available" whenever this differs from the
+                                // installed version, so only expose a release that is actually newer.
+                                onLatestVersionNameChange(
+                                    if (hasUpdate) releaseInfo.versionName else BuildConfig.VERSION_NAME,
+                                )
                                 if (hasUpdate && notifEnabled) {
                                     val downloadUrl = Updater.getDownloadUrlForCurrentVariant(releaseInfo)
                                     if (downloadUrl != null) {
