@@ -14,7 +14,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The plugin does not forward the target package on AGP 9; mirror the app's release id.
         testInstrumentationRunnerArguments["targetAppId"] =
-            System.getenv("METROLIST_APPLICATION_ID")?.takeIf { it.isNotBlank() } ?: "com.neuma.app.debug1"
+            System.getenv("METROLIST_APPLICATION_ID")?.takeIf { it.isNotBlank() } ?: "com.neuma.app"
     }
 
     compileOptions {

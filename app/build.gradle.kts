@@ -32,11 +32,11 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = applicationIdOverride ?: "com.neuma.app.debug1"
+        applicationId = applicationIdOverride ?: "com.neuma.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = 2
+        versionName = "0.1.0"
         resValue("string", "app_name", appNameOverride ?: "Neuma")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
