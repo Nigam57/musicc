@@ -218,7 +218,7 @@
     <string name="equalizer_desc">オーディオイコライザーを調整します</string>
     <string name="listen_together">Listen Together</string>
     <string name="play_pause">再生/停止</string>
-    <string name="wrapped_intro_title">MELD</string>
+    <string name="wrapped_intro_title">Neuma</string>
     <string name="none">なし</string>
     <string name="cache_size_warning_confirm">続行</string>
     <string name="wrapped_top_song_album_art_content_description">アルバムアート</string>
@@ -490,7 +490,7 @@
     <string name="discord_buttons">ボタン</string>
     <string name="discord_button_1">ボタン 1</string>
     <string name="discord_button_2">ボタン 2</string>
-    <string name="discord_information_warning">Metrolistは、あなたが聴いているものを共有するためにDiscordの公開OAuth2 APIおよびGateway APIを使用します。認可はローカルのブラウザセッションを通じて行われ、コードを取得した後はそのセッションは自動的に閉じられます — サードパーティのサーバーに何かが送信されることはありません。あなたのトークンはこのデバイス上の暗号化された設定に保存され、共有されることは決してありません。Metrolistはあなたのアクティビティを公開するためにwss://gateway.discord.ggに直接接続し、必要な最小限のスコープ（sdk.social_layer_presence）のみをリクエストします。</string>
+    <string name="discord_information_warning">Neumaは、あなたが聴いているものを共有するためにDiscordの公開OAuth2 APIおよびGateway APIを使用します。認可はローカルのブラウザセッションを通じて行われ、コードを取得した後はそのセッションは自動的に閉じられます — サードパーティのサーバーに何かが送信されることはありません。あなたのトークンはこのデバイス上の暗号化された設定に保存され、共有されることは決してありません。Neumaはあなたのアクティビティを公開するためにwss://gateway.discord.ggに直接接続し、必要な最小限のスコープ（sdk.social_layer_presence）のみをリクエストします。</string>
     <string name="discord_activity_type">アクティビティの種類</string>
     <string name="discord_activity_playing">プレイ中</string>
     <string name="discord_activity_listening">再生中</string>
@@ -531,7 +531,6 @@
     <string name="lyrics_provider_priority_desc">ドラッグして提供元を並び替えます。上にあるほど優先順位が高くなります</string>
     <string name="changelog">変更履歴</string>
     <string name="changelog_empty">変更履歴はありません</string>
-    <string name="github_releases_url">https://github.com/FrancescoGrazioso/Meld/releases</string>
     <string name="list_bullet">•</string>
     <string name="view_on_github">GitHubを開く</string>
     <string name="current_version">バージョン</string>
@@ -569,7 +568,7 @@
     <string name="credits_view_repo">リポジトリを表示</string>
     <string name="buy_mo_a_coffee">コーヒーをおごる</string>
     <string name="community_and_info">コミュニティと情報</string>
-    <string name="metrolist">MELD</string>
+    <string name="metrolist">Neuma</string>
     <string name="wanna_play_favorite_song">お気に入りの曲を再生しますか？</string>
     <string name="yeah">はい</string>
     <string name="stands_with_palestine">このプロジェクトはパレスチナを支持しています 🇵🇸</string>
@@ -788,8 +787,6 @@
     <string name="widget_playlists_description">ミニプレイヤー操作付きのプレイリストショートカット</string>
     <string name="choose_something_below">以下から選択してください</string>
     <string name="and">そして</string>
-    <string name="kmp_upgrade_title">Metrolist KMP %s が利用可能です</string>
-    <string name="kmp_upgrade_warning">Metrolist KMP は早期アクセス中です。 機能が動作しない、不完全である、または予告なく変更となる可能性があります。</string>
     <string name="kmp_upgrade_action">KMP に更新する</string>
     <string name="kmp_upgrade_later">今はしない</string>
     <string name="audio_track_playback_params">ハードウェアオーディオ処理を用いる</string>

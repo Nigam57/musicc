@@ -241,7 +241,7 @@
     <string name="release_notes">Release notes</string>
     <string name="changelog">Changelog</string>
     <string name="changelog_empty">No changelogs available</string>
-    <string name="github_releases_url">https://github.com/Nigam57/Neuma/releases</string>
+    <string name="github_releases_url" translatable="false">https://github.com/Nigam57/musicc/releases</string>
     <string name="list_bullet">•</string>
     <string name="view_on_github">View on GitHub</string>
     <string name="current_version">Current version</string>
@@ -1210,8 +1210,6 @@
     <string name="intent_supported_links_not_found">TODO</string>
     <string name="kmp_upgrade_action">Try KMP</string>
     <string name="kmp_upgrade_later">Not now</string>
-    <string name="kmp_upgrade_title">Metrolist KMP %s is available</string>
-    <string name="kmp_upgrade_warning">Metrolist KMP is still in development. You may encounter bugs or incomplete features.</string>
     <string name="line_by_line_dialog_enable">TODO</string>
     <string name="listen_together_desc">TODO</string>
     <string name="listen_together_leave_room">TODO</string>

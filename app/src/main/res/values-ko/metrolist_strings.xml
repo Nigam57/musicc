@@ -37,7 +37,7 @@
     <string name="wrapped_top_album_title">당신의 최애 앨범은</string>
     <string name="wrapped_top_song_album_art_content_description">앨범 아트</string>
     <string name="wrapped_top_artist_title">올해 당신의 최애 아티스트는</string>
-    <string name="wrapped_intro_title">MELD</string>
+    <string name="wrapped_intro_title">Neuma</string>
     <string name="wrapped_year">2025</string>
     <string name="equalizer_header">이퀄라이저</string>
     <string name="no_profiles">이퀄라이저 프로필 없음</string>
@@ -190,8 +190,8 @@
     <string name="crossfade">크로스페이드</string>
     <string name="crossfade_desc">곡의 끝과 다음 곡의 시작을 겹쳐서 자연스럽게 재생합니다</string>
     <string name="widget_recognizer_name">노래 검색기</string>
-    <string name="tap_to_play">Meld 열기</string>
-    <string name="tap_to_open">Meld 열기</string>
+    <string name="tap_to_play">Neuma 열기</string>
+    <string name="tap_to_open">Neuma 열기</string>
     <string name="widget_description">재생 제어가 가능한 음악 위젯</string>
     <string name="turntable_widget_description">재생 및 좋아요 제어가 가능한 원형 위젯</string>
     <string name="widget_music_player">음악 플레이어</string>
@@ -241,7 +241,6 @@
     <string name="release_notes">릴리스 노트</string>
     <string name="changelog">변경 사항</string>
     <string name="changelog_empty">표시할 변경 사항이 없습니다</string>
-    <string name="github_releases_url">https://github.com/FrancescoGrazioso/Meld/releases</string>
     <string name="list_bullet">•</string>
     <string name="view_on_github">GitHub에서 보기</string>
     <string name="current_version">현재 버전</string>
@@ -276,7 +275,7 @@
     <string name="wrapped_top_song_listening_time">당신은 총 %d분 동안 함께했습니다!</string>
     <string name="wrapped_intro_subtitle">올 한 해 어떤 음악과 함께했는지 확인해 보세요…</string>
     <string name="wrapped_intro_button">시작합니다!</string>
-    <string name="wrapped_logo_content_description">Meld 로고</string>
+    <string name="wrapped_logo_content_description">Neuma 로고</string>
     <string name="wrapped_ready_title">연말 결산 준비 완료!</string>
     <string name="wrapped_ready_subtitle">올해 당신이 사랑한 음악들을 만나보세요…</string>
     <string name="wrapped_thank_you">함께해주셔서 감사합니다!</string>
@@ -302,7 +301,7 @@
     <string name="error_podcast_subscribe">팟캐스트를 구독하지 못했습니다</string>
     <string name="error_podcast_unsubscribe">팟캐스트 구독을 해제하지 못했습니다</string>
     <string name="view_channel">채널 보기</string>
-    <string name="metrolist">MELD</string>
+    <string name="metrolist">Neuma</string>
     <string name="start_radio_desc">이 항목을 기반으로 라디오 시작</string>
     <string name="lyrics_romanize_title">로마자 표기</string>
     <string name="lyrics_romanization">가사 로마자 표기</string>
@@ -399,7 +398,7 @@
     <string name="crash_description">예상치 못한 오류가 발생했습니다. 문제 해결을 위해 오류 보고서를 공유해 주시면 감사하겠습니다</string>
     <string name="crash_share_logs">로그 공유</string>
     <string name="crash_share_title">오류 보고서 공유</string>
-    <string name="crash_report_subject">Meld 오류 보고서</string>
+    <string name="crash_report_subject">Neuma 오류 보고서</string>
     <string name="crash_close">닫기</string>
     <string name="crash_no_log">사용 가능한 오류 로그가 없습니다</string>
     <string name="palette_dynamic">다이내믹</string>
@@ -765,8 +764,6 @@
     <string name="auto_radio_queue">자동 라디오 큐</string>
     <string name="auto_radio_queue_desc">검색 또는 홈에서 노래를 재생할 때 자동으로 라디오 큐 생성</string>
     <string name="playlist_unavailable">플레이리스트를 사용할 수 없음</string>
-    <string name="kmp_upgrade_title">Metrolist KMP %s을(를) 사용할 수 있습니다</string>
-    <string name="kmp_upgrade_warning">Metrolist KMP는 얼리 액세스 버전입니다. 일부 기능이 작동하지 않거나, 완전하지 않을 수 있으며, 사전 공지 없이 변경될 수 있습니다.</string>
     <string name="kmp_upgrade_action">KMP로 업그레이드</string>
     <string name="kmp_upgrade_later">지금은 안 함</string>
     <string name="audio_track_playback_params">하드웨어 오디오 처리 사용</string>
