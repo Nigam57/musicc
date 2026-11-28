@@ -103,6 +103,25 @@ object LyricsTranslationHelper {
         }
     }
 
+    private fun isOnline(context: Context): Boolean =
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            cm.getNetworkCapabilities(cm.activeNetwork)
+                ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        } catch (e: Exception) {
+            true
+        }
+
+    private fun isLoopbackEndpoint(provider: String, baseUrl: String): Boolean {
+        if (provider == "DeepL") return false
+        val host = try {
+            java.net.URI(baseUrl.trim()).host?.lowercase()
+        } catch (e: Exception) {
+            null
+        } ?: return false
+        return host == "localhost" || host == "127.0.0.1" || host == "[::1]"
+    }
+
     private fun getCacheKey(text: String, mode: String, targetLanguage: String): String {
         return "${text.hashCode()}_${mode}_${targetLanguage}"
     }
@@ -273,6 +292,12 @@ object LyricsTranslationHelper {
                                 null
                             }
                             ?: targetLanguage
+
+                    // Remote providers only time out offline; a local AI endpoint is still reachable.
+                    if (!isOnline(context) && !isLoopbackEndpoint(provider, baseUrl)) {
+                        _status.value = TranslationStatus.Idle
+                        return@launch
+                    }
 
                     val result =
                         if (provider == "DeepL") {

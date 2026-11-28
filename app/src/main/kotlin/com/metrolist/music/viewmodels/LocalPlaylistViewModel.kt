@@ -19,6 +19,7 @@ import com.metrolist.music.db.MusicDatabase
 import com.metrolist.music.db.entities.PlaylistSong
 import com.metrolist.music.extensions.reversed
 import com.metrolist.music.extensions.toEnum
+import com.metrolist.music.utils.ArtistNameAliases
 import com.metrolist.music.utils.dataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -81,15 +82,14 @@ constructor(
                 PlaylistSongSortType.ARTIST -> {
                     val collator = Collator.getInstance(Locale.getDefault())
                     collator.strength = Collator.PRIMARY
+                    val aliases = ArtistNameAliases.aliases.value
+                    fun PlaylistSong.artistSortKey() =
+                        song.artists.joinToString("") { ArtistNameAliases.resolve(aliases, it.id, it.name) }
                     filteredSongs
-                        .sortedWith(compareBy(collator) { song -> song.song.artists.joinToString("") { it.name } })
+                        .sortedWith(compareBy(collator) { song -> song.artistSortKey() })
                         .groupBy { it.song.album?.title }
                         .flatMap { (_, songsByAlbum) ->
-                            songsByAlbum.sortedBy {
-                                it.song.artists.joinToString(
-                                    ""
-                                ) { it.name }
-                            }
+                            songsByAlbum.sortedBy { it.artistSortKey() }
                         }
                 }
 

@@ -9,6 +9,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.os.Process
 import androidx.annotation.DrawableRes
 import androidx.core.net.toUri
 import androidx.media3.common.C
@@ -51,8 +52,10 @@ import com.metrolist.music.db.entities.PlaylistEntity
 import com.metrolist.music.db.entities.Song
 import com.metrolist.music.extensions.toMediaItem
 import com.metrolist.music.extensions.toggleRepeatMode
+import com.metrolist.music.models.PersistQueue
 import com.metrolist.music.models.toMediaMetadata
 import com.metrolist.music.utils.SpotifyTokenManager
+import com.metrolist.music.constants.PersistentQueueKey
 import com.metrolist.music.utils.dataStore
 import com.metrolist.music.utils.ArtistNameAliases
 import com.metrolist.music.utils.get
@@ -114,19 +117,33 @@ constructor(
         controller: MediaSession.ControllerInfo,
     ): MediaSession.ConnectionResult {
         val connectionResult = super.onConnect(session, controller)
-        return MediaSession.ConnectionResult.accept(
+        val sessionCommands =
             connectionResult.availableSessionCommands
                 .buildUpon()
-                .add(MediaSessionConstants.CommandToggleLike)
                 .add(MediaSessionConstants.CommandToggleStartRadio)
-                .add(MediaSessionConstants.CommandToggleLibrary)
                 .add(MediaSessionConstants.CommandToggleShuffle)
                 .add(MediaSessionConstants.CommandToggleRepeatMode)
+        // Commands that change the user's library are only offered to controllers we trust;
+        // any installed app can connect to the exported service as a media browser.
+        if (session.isTrustedController(controller)) {
+            sessionCommands
+                .add(MediaSessionConstants.CommandToggleLike)
+                .add(MediaSessionConstants.CommandToggleLibrary)
                 .add(MediaSessionConstants.CommandAddToTargetPlaylist)
-                .build(),
+        }
+        return MediaSession.ConnectionResult.accept(
+            sessionCommands.build(),
             connectionResult.availablePlayerCommands,
         )
     }
+
+    private fun MediaSession.isTrustedController(controller: MediaSession.ControllerInfo): Boolean =
+        isTrustedSessionController(
+            isOwnApp = controller.uid == Process.myUid(),
+            isMediaNotificationController = isMediaNotificationController(controller),
+            isAutoController = isAutoCompanionController(controller) || isAutomotiveController(controller),
+            isTrustedBySystem = controller.isTrusted,
+        )
 
     override fun onCustomCommand(
         session: MediaSession,
@@ -134,6 +151,12 @@ constructor(
         customCommand: SessionCommand,
         args: Bundle,
     ): ListenableFuture<SessionResult> {
+        // Media3 already rejects commands that were not granted in onConnect; this guards
+        // against the grant ever being widened by mistake.
+        if (requiresTrustedController(customCommand.customAction) && !session.isTrustedController(controller)) {
+            Timber.tag(TAG).w("Rejected %s from %s", customCommand.customAction, controller.packageName)
+            return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+        }
         when (customCommand.customAction) {
             MediaSessionConstants.ACTION_TOGGLE_LIKE -> toggleLike()
             MediaSessionConstants.ACTION_TOGGLE_START_RADIO -> toggleStartRadio()
@@ -147,14 +170,32 @@ constructor(
         return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
     }
 
+    /**
+     * Supplies the queue to resume from when the player is empty, for example when the system
+     * shows its "resume playback" card after a reboot or a media button starts playback.
+     */
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onPlaybackResumption(
         mediaSession: MediaSession,
         controller: MediaSession.ControllerInfo
     ): ListenableFuture<MediaItemsWithStartPosition> =
-        Futures.immediateFuture(
-            MediaItemsWithStartPosition(emptyList(), 0, C.TIME_UNSET),
-        )
+        scope.future(Dispatchers.IO) {
+            val resumePoint =
+                if (context.dataStore.get(PersistentQueueKey, true)) {
+                    resumePointFrom(readPersistedQueue(context))
+                } else {
+                    null
+                }
+            if (resumePoint == null) {
+                MediaItemsWithStartPosition(emptyList(), 0, C.TIME_UNSET)
+            } else {
+                MediaItemsWithStartPosition(
+                    resumePoint.items.map { it.toMediaItem() },
+                    resumePoint.startIndex,
+                    resumePoint.startPositionMs,
+                )
+            }
+        }
 
     override fun onGetLibraryRoot(
         session: MediaLibrarySession,
@@ -1200,6 +1241,29 @@ constructor(
     }
 }
 
+/** Custom session commands that change the user's library or playlists. */
+private val TRUSTED_ONLY_CUSTOM_ACTIONS =
+    setOf(
+        MediaSessionConstants.ACTION_TOGGLE_LIKE,
+        MediaSessionConstants.ACTION_TOGGLE_LIBRARY,
+        MediaSessionConstants.ACTION_ADD_TO_TARGET_PLAYLIST,
+    )
+
+internal fun requiresTrustedController(customAction: String): Boolean =
+    customAction in TRUSTED_ONLY_CUSTOM_ACTIONS
+
+/**
+ * A controller is trusted when it is this app, the media notification (which Media3 also uses for
+ * System UI media controls), Android Auto / Automotive, or a controller the system vouches for
+ * (MEDIA_CONTENT_CONTROL permission or an enabled notification listener).
+ */
+internal fun isTrustedSessionController(
+    isOwnApp: Boolean,
+    isMediaNotificationController: Boolean,
+    isAutoController: Boolean,
+    isTrustedBySystem: Boolean,
+): Boolean = isOwnApp || isMediaNotificationController || isAutoController || isTrustedBySystem
+
 internal fun isBrowsableMediaId(mediaId: String): Boolean =
     mediaId == MusicService.ROOT ||
         mediaId == MusicService.SONG ||
@@ -1248,3 +1312,29 @@ internal fun androidAutoPageRequest(
         limit = effectivePageSize,
     )
 }
+
+internal data class ResumePoint(
+    val items: List<com.metrolist.music.models.MediaMetadata>,
+    val startIndex: Int,
+    val startPositionMs: Long,
+)
+
+/** Where playback should resume from a saved queue, or null when there is nothing to resume. */
+internal fun resumePointFrom(queue: PersistQueue?): ResumePoint? {
+    if (queue == null || queue.items.isEmpty()) return null
+    return ResumePoint(
+        items = queue.items,
+        startIndex = queue.mediaItemIndex.coerceIn(0, queue.items.lastIndex),
+        startPositionMs = queue.position.coerceAtLeast(0L),
+    )
+}
+
+private fun readPersistedQueue(context: Context): PersistQueue? =
+    runCatching {
+        val file = context.filesDir.resolve(MusicService.PERSISTENT_QUEUE_FILE)
+        if (!file.exists()) return null
+        file.inputStream().use { input ->
+            java.io.ObjectInputStream(input).use { it.readObject() as PersistQueue }
+        }
+    }.onFailure { Timber.w(it, "Could not read the saved queue for playback resumption") }
+        .getOrNull()

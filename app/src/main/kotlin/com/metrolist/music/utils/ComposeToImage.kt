@@ -279,7 +279,9 @@ object ComposeToImage {
             canvas.drawOval(logoBoxRect, logoBgPaint)
 
             // Draw Logo Icon
-            val rawLogo = ContextCompat.getDrawable(context, R.drawable.small_icon)?.toBitmap()
+            // Rasterise at the drawn size: the vector's intrinsic size is only 24dp.
+            val logoPx = logoIconSize.toInt().coerceAtLeast(1)
+            val rawLogo = ContextCompat.getDrawable(context, R.drawable.neuma_logo)?.toBitmap(logoPx, logoPx)
             rawLogo?.let {
                 val logoPaint =
                     Paint().apply {
@@ -605,7 +607,7 @@ object ComposeToImage {
                 ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, "$fileName.png")
                     put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Metrolist")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Neuma")
                 }
             val uri =
                 context.contentResolver.insert(

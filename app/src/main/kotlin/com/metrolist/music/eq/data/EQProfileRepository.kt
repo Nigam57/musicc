@@ -4,7 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,10 +44,13 @@ data class SavedEQProfile(
 class EQProfileRepository @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    private val prefs: SharedPreferences = context.getSharedPreferences(
-        "nanosonic_eq_profiles",
-        Context.MODE_PRIVATE
-    )
+    // SharedPreferences are opened and decoded off the main thread; see loadJob.
+    private val prefs: SharedPreferences by lazy {
+        context.getSharedPreferences(
+            "nanosonic_eq_profiles",
+            Context.MODE_PRIVATE
+        )
+    }
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -62,9 +69,8 @@ class EQProfileRepository @Inject constructor(
         private const val KEY_ACTIVE_PROFILE_ID = "active_profile_id"
     }
 
-    init {
-        loadProfiles()
-    }
+    // Mutations join this first so a late load can never overwrite a newer save.
+    private val loadJob: Job = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { loadProfiles() }
 
     /**
      * Load all saved profiles from SharedPreferences
@@ -91,6 +97,7 @@ class EQProfileRepository @Inject constructor(
      * Save a new EQ profile
      */
     suspend fun saveProfile(profile: SavedEQProfile) = withContext(Dispatchers.IO) {
+        loadJob.join()
         val currentProfiles = _profiles.value.toMutableList()
 
         // Check if profile with same ID already exists
@@ -119,6 +126,7 @@ class EQProfileRepository @Inject constructor(
      * Save multiple profiles at once (useful for wizard)
      */
     suspend fun saveProfiles(profiles: List<SavedEQProfile>) = withContext(Dispatchers.IO) {
+        loadJob.join()
         val currentProfiles = _profiles.value.toMutableList()
 
         val activeId = _activeProfile.value?.id
@@ -145,6 +153,7 @@ class EQProfileRepository @Inject constructor(
      * Delete a profile
      */
     suspend fun deleteProfile(profileId: String) = withContext(Dispatchers.IO) {
+        loadJob.join()
         val currentProfiles = _profiles.value.toMutableList()
         currentProfiles.removeAll { it.id == profileId }
 
@@ -165,6 +174,7 @@ class EQProfileRepository @Inject constructor(
      * Pass null to deactivate all profiles
      */
     suspend fun setActiveProfile(profileId: String?) = withContext(Dispatchers.IO) {
+        loadJob.join()
         val currentProfiles = _profiles.value
 
         if (profileId == null) {

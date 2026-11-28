@@ -1,5 +1,6 @@
 package com.metrolist.lrclib.models
 
+import com.metrolist.lrclib.lyricsfileToLrc
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
 
@@ -11,7 +12,23 @@ data class Track(
     val duration: Double,
     val plainLyrics: String?,
     val syncedLyrics: String?,
+    val hasWordSync: Boolean = false,
+    val lyricsfile: String? = null,
 )
+
+/**
+ * Replaces [Track.syncedLyrics] with the word-synced conversion of the Lyricsfile when there is one,
+ * which also makes Lyricsfile-only records usable. Falls back to the line-synced LRC
+ * field (blank counts as missing) if the Lyricsfile is missing, unsupported or unparseable.
+ */
+internal fun Track.withWordSyncedLyrics(): Track {
+    val wordSynced =
+        lyricsfile
+            ?.takeIf { hasWordSync && it.isNotBlank() }
+            ?.let { file -> runCatching { lyricsfileToLrc(file) }.getOrNull() }
+    val synced = wordSynced ?: syncedLyrics?.takeIf { it.isNotBlank() }
+    return copy(syncedLyrics = synced, lyricsfile = null)
+}
 
 internal fun List<Track>.bestMatchingFor(duration: Int): Track? {
     if (isEmpty()) return null

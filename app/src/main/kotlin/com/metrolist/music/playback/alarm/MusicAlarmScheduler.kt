@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.metrolist.music.playback.MusicService
+import com.metrolist.music.utils.InternalIntents
 import java.util.Calendar
 
 object MusicAlarmScheduler {
@@ -59,7 +60,7 @@ object MusicAlarmScheduler {
             .putExtra(MusicService.EXTRA_ALARM_PLAYLIST_ID, alarm.playlistId)
             .putExtra(MusicService.EXTRA_ALARM_RANDOM_SONG, alarm.randomSong)
 
-        return foregroundServicePendingIntent(context, alarm.id, intent)
+        return foregroundServicePendingIntent(context, alarm.id, InternalIntents.mark(context, intent))
     }
 
     private fun alarmPendingIntent(context: Context, alarmId: String): PendingIntent {

@@ -736,7 +736,7 @@ private fun extractAndFetchToken(
     }
 
     val spKey = cookieMap["sp_key"] ?: ""
-    Timber.d("SpotifyLogin: sp_dc found (${spDc.take(8)}...), starting token fetch")
+    Timber.d("SpotifyLogin: sp_dc found, starting token fetch")
 
     setProcessing(true)
     setError(false)

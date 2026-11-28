@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.metrolist.music.playback.MusicService
+import com.metrolist.music.utils.InternalIntents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,7 +22,7 @@ class MusicAlarmReceiver : BroadcastReceiver() {
             .putExtra(MusicService.EXTRA_ALARM_ID, alarmId)
             .putExtra(MusicService.EXTRA_ALARM_PLAYLIST_ID, playlistId)
             .putExtra(MusicService.EXTRA_ALARM_RANDOM_SONG, randomSong)
-        ContextCompat.startForegroundService(context, serviceIntent)
+        ContextCompat.startForegroundService(context, InternalIntents.mark(context, serviceIntent))
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 MusicAlarmScheduler.scheduleFromPreferences(context)

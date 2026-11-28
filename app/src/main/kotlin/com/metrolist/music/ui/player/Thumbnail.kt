@@ -618,7 +618,8 @@ private fun HiddenThumbnailPlaceholder(
     ) {
         Icon(
             painter = painterResource(R.drawable.small_icon),
-            contentDescription = stringResource(R.string.hide_player_thumbnail),
+            // Decorative app logo; the setting name it used to announce did not describe anything on screen.
+            contentDescription = null,
             tint = textBackgroundColor.copy(alpha = 0.7f),
             modifier = Modifier.size(120.dp)
         )

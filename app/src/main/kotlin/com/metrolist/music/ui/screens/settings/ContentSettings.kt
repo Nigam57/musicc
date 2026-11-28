@@ -64,6 +64,7 @@ import com.metrolist.music.constants.ContentLanguageKey
 import com.metrolist.music.constants.CountryCodeToName
 import com.metrolist.music.constants.EnableBetterLyricsKey
 import com.metrolist.music.constants.EnableKugouKey
+import com.metrolist.music.constants.EnableYouTubeCaptionsKey
 import com.metrolist.music.constants.EnableLrcLibKey
 import com.metrolist.music.constants.EnablePaxsenixKey
 import com.metrolist.music.constants.EnableLyricsPlus
@@ -79,6 +80,7 @@ import com.metrolist.music.constants.ProxyTypeKey
 import com.metrolist.music.constants.ProxyUrlKey
 import com.metrolist.music.constants.ProxyUsernameKey
 import com.metrolist.music.constants.QuickPicks
+import com.metrolist.music.constants.SongShareLinkKey
 import com.metrolist.music.constants.QuickPicksKey
 import com.metrolist.music.constants.RandomizeHomeOrderKey
 import com.metrolist.music.constants.SYSTEM_DEFAULT
@@ -96,6 +98,7 @@ import com.metrolist.music.ui.component.DraggableLyricsProviderItem
 import com.metrolist.music.ui.component.DraggableLyricsProviderList
 import com.metrolist.music.lyrics.LyricsProviderRegistry
 import com.metrolist.music.ui.utils.backToMain
+import com.metrolist.music.utils.SongShareLink
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
 import java.net.Proxy
@@ -125,6 +128,7 @@ fun ContentSettings(
     val (proxyPassword, onProxyPasswordChange) = rememberPreference(key = ProxyPasswordKey, defaultValue = "password")
     val (enableZemer, onEnableZemerChange) = rememberPreference(key = EnableZemerKey, defaultValue = true)
     val (enableKugou, onEnableKugouChange) = rememberPreference(key = EnableKugouKey, defaultValue = true)
+    val (enableYouTubeCaptions, onEnableYouTubeCaptionsChange) = rememberPreference(key = EnableYouTubeCaptionsKey, defaultValue = true)
     val (enableLrclib, onEnableLrclibChange) = rememberPreference(key = EnableLrcLibKey, defaultValue = true)
     val (enableBetterLyrics, onEnableBetterLyricsChange) = rememberPreference(key = EnableBetterLyricsKey, defaultValue = true)
     val (enablePaxsenix, onEnablePaxsenixChange) = rememberPreference(key = EnablePaxsenixKey, defaultValue = true)
@@ -146,6 +150,13 @@ fun ContentSettings(
         AddToPlaylistPositionKey,
         AddToPlaylistPosition.BEGINNING,
     )
+    val (songShareLink, onSongShareLinkChange) = rememberEnumPreference(
+        SongShareLinkKey,
+        SongShareLink.YOUTUBE_MUSIC,
+    )
+    var showSongShareLinkDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
 
     LaunchedEffect(showMostStatsPlaylists) {
         if (!showMostStatsPlaylists) {
@@ -444,6 +455,35 @@ fun ContentSettings(
                         Column(
                             modifier = Modifier.weight(1f)
                         ) {
+                            Text(stringResource(R.string.enable_youtube_captions))
+                            Text(
+                                text = stringResource(R.string.enable_youtube_captions_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = enableYouTubeCaptions,
+                            onCheckedChange = onEnableYouTubeCaptionsChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (enableYouTubeCaptions) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Text(stringResource(R.string.enable_better_lyrics))
                             Text(
                                 text = stringResource(R.string.enable_better_lyrics_desc),
@@ -596,6 +636,25 @@ fun ContentSettings(
 
     var showAddToPlaylistPositionDialog by rememberSaveable {
         mutableStateOf(false)
+    }
+
+    if (showSongShareLinkDialog) {
+        EnumDialog(
+            onDismiss = { showSongShareLinkDialog = false },
+            onSelect = {
+                onSongShareLinkChange(it)
+                showSongShareLinkDialog = false
+            },
+            title = stringResource(R.string.song_share_link),
+            current = songShareLink,
+            values = SongShareLink.entries,
+            valueText = {
+                when (it) {
+                    SongShareLink.YOUTUBE_MUSIC -> stringResource(R.string.song_link_youtube_music)
+                    SongShareLink.SONG_LINK -> stringResource(R.string.song_link_service)
+                }
+            },
+        )
     }
 
     if (showAddToPlaylistPositionDialog) {
@@ -846,6 +905,27 @@ fun ContentSettings(
                         )
                     },
                     onClick = { showAddToPlaylistPositionDialog = true },
+                )
+            ),
+        )
+
+        Spacer(modifier = Modifier.height(27.dp))
+
+        Material3SettingsGroup(
+            title = stringResource(R.string.share),
+            items = listOf(
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.link),
+                    title = { Text(stringResource(R.string.song_share_link)) },
+                    description = {
+                        Text(
+                            when (songShareLink) {
+                                SongShareLink.YOUTUBE_MUSIC -> stringResource(R.string.song_link_youtube_music)
+                                SongShareLink.SONG_LINK -> stringResource(R.string.song_link_service)
+                            } + "\n" + stringResource(R.string.song_share_link_desc)
+                        )
+                    },
+                    onClick = { showSongShareLinkDialog = true },
                 )
             ),
         )

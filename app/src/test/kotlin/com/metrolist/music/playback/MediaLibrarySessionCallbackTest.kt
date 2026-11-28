@@ -5,6 +5,7 @@
 
 package com.metrolist.music.playback
 
+import com.metrolist.music.constants.MediaSessionConstants
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -78,4 +79,43 @@ class MediaLibrarySessionCallbackTest {
             androidAutoPageRequest(page = 2, pageSize = 1).afterLeadingItems(2),
         )
     }
+
+    @Test
+    fun `library changing commands require a trusted controller`() {
+        assertTrue(requiresTrustedController(MediaSessionConstants.ACTION_TOGGLE_LIKE))
+        assertTrue(requiresTrustedController(MediaSessionConstants.ACTION_TOGGLE_LIBRARY))
+        assertTrue(requiresTrustedController(MediaSessionConstants.ACTION_ADD_TO_TARGET_PLAYLIST))
+
+        assertFalse(requiresTrustedController(MediaSessionConstants.ACTION_TOGGLE_SHUFFLE))
+        assertFalse(requiresTrustedController(MediaSessionConstants.ACTION_TOGGLE_REPEAT_MODE))
+        assertFalse(requiresTrustedController(MediaSessionConstants.ACTION_TOGGLE_START_RADIO))
+        assertFalse(requiresTrustedController("unknown"))
+    }
+
+    @Test
+    fun `an arbitrary connecting app is not trusted`() {
+        assertFalse(
+            isTrustedSessionController(
+                isOwnApp = false,
+                isMediaNotificationController = false,
+                isAutoController = false,
+                isTrustedBySystem = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `each trusted controller kind is trusted on its own`() {
+        assertTrue(trusted(isOwnApp = true))
+        assertTrue(trusted(isMediaNotificationController = true))
+        assertTrue(trusted(isAutoController = true))
+        assertTrue(trusted(isTrustedBySystem = true))
+    }
+
+    private fun trusted(
+        isOwnApp: Boolean = false,
+        isMediaNotificationController: Boolean = false,
+        isAutoController: Boolean = false,
+        isTrustedBySystem: Boolean = false,
+    ) = isTrustedSessionController(isOwnApp, isMediaNotificationController, isAutoController, isTrustedBySystem)
 }

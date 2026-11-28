@@ -1,5 +1,6 @@
 package com.metrolist.music.utils.potoken
 
+import com.metrolist.innertube.utils.SharedOkHttp
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -25,7 +26,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Headers.Companion.toHeaders
-import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import timber.log.Timber
 import java.time.Instant
@@ -454,7 +454,7 @@ class PoTokenWebView private constructor(
         // A live renderer mints a poToken in well under a second.
         private const val GENERATE_TIMEOUT_MS = 15_000L
 
-        private val httpClient = OkHttpClient.Builder()
+        private val httpClient = SharedOkHttp.base.newBuilder()
             .proxy(YouTube.proxy)
             .build()
 

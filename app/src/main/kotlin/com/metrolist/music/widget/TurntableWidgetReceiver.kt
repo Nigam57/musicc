@@ -10,14 +10,32 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import com.metrolist.music.playback.MusicService
+import com.metrolist.music.utils.InternalIntents
 
+/**
+ * This provider is exported for the framework's APPWIDGET_* broadcasts only. Button clicks are
+ * delivered to the non-exported [WidgetActionReceiver].
+ */
 class TurntableWidgetReceiver : AppWidgetProvider() {
+
+    override fun onEnabled(context: Context) {
+        WidgetPresence.invalidate()
+    }
+
+    override fun onDisabled(context: Context) {
+        WidgetPresence.invalidate()
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        WidgetPresence.invalidate()
+    }
 
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        WidgetPresence.invalidate()
         // Only trigger update through MusicService if it's already running
         // This prevents BackgroundServiceStartNotAllowedException on Android 14+
         if (MusicService.isRunning) {
@@ -25,37 +43,12 @@ class TurntableWidgetReceiver : AppWidgetProvider() {
                 action = ACTION_UPDATE_TURNTABLE_WIDGET
             }
             try {
-                context.startService(intent)
+                context.startService(InternalIntents.mark(context, intent))
             } catch (e: Exception) {
                 // Service might be restricted in background
             }
         }
         // If service is not running, widget shows default layout until user opens app
-    }
-
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-
-        when (intent.action) {
-            ACTION_TURNTABLE_PLAY_PAUSE, ACTION_TURNTABLE_NEXT, ACTION_TURNTABLE_PREVIOUS -> {
-                // User interactions from widget buttons can start the service
-                // Android allows starting FGS from widget PendingIntent clicks
-                val serviceIntent = Intent(context, MusicService::class.java).apply {
-                    action = when (intent.action) {
-                        ACTION_TURNTABLE_PLAY_PAUSE -> MusicWidgetReceiver.ACTION_PLAY_PAUSE
-                        ACTION_TURNTABLE_NEXT -> MusicWidgetReceiver.ACTION_NEXT
-                        ACTION_TURNTABLE_PREVIOUS -> MusicWidgetReceiver.ACTION_PREVIOUS
-                        else -> intent.action
-                    }
-                    putExtras(intent)
-                }
-                try {
-                    context.startService(serviceIntent)
-                } catch (e: Exception) {
-                    // Service might be restricted in background
-                }
-            }
-        }
     }
 
     companion object {

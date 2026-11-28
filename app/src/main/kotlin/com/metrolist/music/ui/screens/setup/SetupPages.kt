@@ -1,689 +1,1107 @@
 package com.metrolist.music.ui.screens.setup
 
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.alpha
-import coil3.compose.AsyncImage
-import androidx.navigation.NavController
 import com.metrolist.music.R
-import com.metrolist.music.constants.*
-import com.metrolist.music.ui.component.Material3SettingsGroup
-import com.metrolist.music.ui.component.Material3SettingsItem
+import com.metrolist.music.constants.AudioNormalizationKey
+import com.metrolist.music.constants.AudioQuality
+import com.metrolist.music.constants.AudioQualityKey
+import com.metrolist.music.constants.CrashReportingEnabledKey
+import com.metrolist.music.constants.CrossfadeEnabledKey
+import com.metrolist.music.constants.DarkModeKey
+import com.metrolist.music.constants.DynamicThemeKey
+import com.metrolist.music.constants.ExperimentalLyricsKey
+import com.metrolist.music.constants.GlassBottomNavigationKey
+import com.metrolist.music.constants.HideExplicitKey
+import com.metrolist.music.constants.HideYoutubeShortsKey
+import com.metrolist.music.constants.InnerTubeCookieKey
+import com.metrolist.music.constants.LyricsAnimationStyle
+import com.metrolist.music.constants.LyricsAnimationStyleKey
+import com.metrolist.music.constants.PlayerBackgroundStyle
+import com.metrolist.music.constants.PlayerBackgroundStyleKey
+import com.metrolist.music.constants.PlayerButtonsStyle
+import com.metrolist.music.constants.PlayerButtonsStyleKey
+import com.metrolist.music.constants.PureBlackKey
+import com.metrolist.music.constants.SelectedThemeColorKey
+import com.metrolist.music.constants.ShiftingBottomNavigationKey
+import com.metrolist.music.constants.SkipSilenceKey
+import com.metrolist.music.constants.SlimNavBarKey
+import com.metrolist.music.constants.SpotifySpDcKey
+import com.metrolist.music.ui.screens.Screens
 import com.metrolist.music.ui.screens.settings.DarkMode
 import com.metrolist.music.ui.screens.settings.PaletteColors
 import com.metrolist.music.ui.screens.settings.PaletteItem
 import com.metrolist.music.ui.theme.DefaultThemeColor
+import com.metrolist.music.utils.CrashReporter
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
 
+private val PagePadding = 24.dp
+private val CardShape = RoundedCornerShape(28.dp)
+private val PreviewShape = RoundedCornerShape(32.dp)
+
+/*
+ * Every default passed to rememberPreference below has to match the default the rest of the
+ * app reads the same key with; otherwise a page shows a state the app is not actually in.
+ */
+
+// region Shared building blocks
+
 @Composable
-fun SetupPageBase(title: String, description: String, content: @Composable () -> Unit) {
+private fun SetupPage(
+    @StringRes title: Int,
+    @StringRes description: Int,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp)
+            .padding(horizontal = PagePadding)
+            .padding(top = 8.dp, bottom = 24.dp),
     ) {
-        Text(text = title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(
+            text = stringResource(title),
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { heading() },
+        )
         Spacer(modifier = Modifier.height(8.dp))
-        Text(text = description, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = stringResource(description),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(28.dp))
         content()
-        Spacer(modifier = Modifier.height(80.dp))
     }
 }
 
 @Composable
+private fun SectionLabel(@StringRes text: Int) {
+    Text(
+        text = stringResource(text),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .padding(start = 4.dp, bottom = 12.dp)
+            .semantics { heading() },
+    )
+}
+
+@Composable
+private fun SetupCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = CardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+private fun CardDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 20.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+    )
+}
+
+@Composable
+private fun IconBadge(
+    @DrawableRes icon: Int,
+    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    @DrawableRes icon: Int,
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 76.dp)
+            // The whole row is one switch for touch and for screen readers.
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.5f },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconBadge(icon)
+        Spacer(modifier = Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            thumbContent = if (checked) {
+                {
+                    Icon(
+                        painter = painterResource(R.drawable.check),
+                        contentDescription = null,
+                        modifier = Modifier.size(SwitchDefaults.IconSize),
+                    )
+                }
+            } else {
+                null
+            },
+        )
+    }
+}
+
+/** A connected single-choice control; for up to three short options. */
+@Composable
+private fun <T> SegmentedChoice(
+    options: List<Pair<T, Int>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, (value, labelRes) ->
+            SegmentedButton(
+                selected = value == selected,
+                onClick = { onSelect(value) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+            ) {
+                Text(
+                    text = stringResource(labelRes),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+// endregion
+
+// region Welcome
+
+@Composable
+fun WelcomePage() {
+    // One hero moment for the whole flow: the mark springs in when the wizard opens.
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val heroScale by animateFloatAsState(
+        targetValue = if (shown) 1f else 0.6f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+        label = "heroScale",
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = PagePadding, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .graphicsLayer {
+                    scaleX = heroScale
+                    scaleY = heroScale
+                }
+                .size(132.dp)
+                .clip(RoundedCornerShape(44.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.neuma_logo),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(92.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(36.dp))
+
+        Text(
+            text = stringResource(R.string.setup_welcome_title),
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.setup_welcome_desc),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+
+        Spacer(modifier = Modifier.height(36.dp))
+
+        SetupCard {
+            WelcomePoint(R.drawable.palette, R.string.setup_welcome_point_look)
+            CardDivider()
+            WelcomePoint(R.drawable.library_music, R.string.setup_welcome_point_library)
+            CardDivider()
+            WelcomePoint(R.drawable.graphic_eq, R.string.setup_welcome_point_sound)
+        }
+    }
+}
+
+@Composable
+private fun WelcomePoint(
+    @DrawableRes icon: Int,
+    @StringRes text: Int,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconBadge(icon)
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = stringResource(text),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+// endregion
+
+// region Look and feel
+
+@Composable
 fun LookAndFeelPage() {
-    SetupPageBase(
-        title = stringResource(R.string.setup_look_and_feel),
-        description = stringResource(R.string.setup_look_and_feel_desc)
+    SetupPage(
+        title = R.string.setup_look_and_feel,
+        description = R.string.setup_look_and_feel_desc,
     ) {
         val (darkMode, setDarkMode) = rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.AUTO)
         val (pureBlack, setPureBlack) = rememberPreference(PureBlackKey, defaultValue = false)
-        val (selectedThemeColorInt, onSelectedThemeColorChange) = rememberPreference(SelectedThemeColorKey, DefaultThemeColor.toArgb())
-        val (_, onDynamicThemeChange) = rememberPreference(DynamicThemeKey, defaultValue = true)
+        val (selectedThemeColorInt, setSelectedThemeColor) =
+            rememberPreference(SelectedThemeColorKey, DefaultThemeColor.toArgb())
+        val (_, setDynamicTheme) = rememberPreference(DynamicThemeKey, defaultValue = true)
         val selectedThemeColor = Color(selectedThemeColorInt)
-        
-        Material3SettingsGroup(
-            title = stringResource(R.string.theme),
-            items = buildList {
-                add(Material3SettingsItem(
-                    title = { Text("Dark Mode") },
-                    description = { Text("Switch between light and dark themes") },
-                    icon = painterResource(R.drawable.bedtime),
-                    onClick = { setDarkMode(if (darkMode == DarkMode.ON) DarkMode.OFF else DarkMode.ON) },
-                    trailingContent = {
-                        Switch(checked = darkMode == DarkMode.ON, onCheckedChange = { setDarkMode(if (it) DarkMode.ON else DarkMode.OFF) })
-                    }
-                ))
-                add(Material3SettingsItem(
-                    title = { Text("Pure Black") },
-                    description = { Text("Use pure black for dark theme backgrounds") },
-                    icon = painterResource(R.drawable.contrast),
-                    onClick = { setPureBlack(!pureBlack) },
-                    trailingContent = {
-                        Switch(checked = pureBlack, onCheckedChange = { setPureBlack(it) })
-                    }
-                ))
-            }
+        val isDarkNow = if (darkMode == DarkMode.AUTO) isSystemInDarkTheme() else darkMode == DarkMode.ON
+
+        SectionLabel(R.string.setup_theme_mode)
+        SegmentedChoice(
+            options = listOf(
+                DarkMode.AUTO to R.string.setup_theme_system,
+                DarkMode.OFF to R.string.setup_theme_light,
+                DarkMode.ON to R.string.setup_theme_dark,
+            ),
+            selected = darkMode,
+            onSelect = setDarkMode,
         )
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Text(
-            text = "Accent Color",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
-        
+        SetupCard {
+            SwitchRow(
+                icon = R.drawable.contrast,
+                title = stringResource(R.string.setup_pure_black),
+                description = stringResource(R.string.setup_pure_black_desc),
+                checked = pureBlack,
+                onCheckedChange = setPureBlack,
+                // Pure black only changes dark surfaces, so it is not offered in light theme.
+                enabled = isDarkNow,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(28.dp))
+
+        SectionLabel(R.string.setup_accent_color)
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp)
+            contentPadding = PaddingValues(horizontal = 4.dp),
         ) {
             items(PaletteColors) { palette ->
+                // The transparent seed is the "follow the system/artwork colours" entry.
                 val isDynamicPalette = palette.seedColor == Color.Transparent
-                val isSelected = if (isDynamicPalette) {
-                    selectedThemeColor == DefaultThemeColor
-                } else {
-                    selectedThemeColor == palette.seedColor
-                }
-                
+                val isSelected =
+                    if (isDynamicPalette) {
+                        selectedThemeColor == DefaultThemeColor
+                    } else {
+                        selectedThemeColor == palette.seedColor
+                    }
+
                 PaletteItem(
                     palette = palette,
                     isSelected = isSelected,
                     onClick = {
                         val colorToSave = if (isDynamicPalette) DefaultThemeColor else palette.seedColor
-                        onSelectedThemeColorChange(colorToSave.toArgb())
-                        onDynamicThemeChange(isDynamicPalette)
-                    }
+                        setSelectedThemeColor(colorToSave.toArgb())
+                        setDynamicTheme(isDynamicPalette)
+                    },
                 )
             }
         }
     }
 }
 
-@Composable
-fun ConnectLibraryPage(navController: NavController) {
-    SetupPageBase(
-        title = stringResource(R.string.setup_connect_library),
-        description = stringResource(R.string.setup_connect_library_desc)
-    ) {
-        // YouTube Provider Card
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painter = painterResource(R.drawable.account), contentDescription = null, tint = Color(0xFFFF0000), modifier = Modifier.size(32.dp))
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text("YouTube Music", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("Sync your library, playlists, and recommendations directly from Google.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(16.dp))
-                Button(
-                    onClick = { navController.navigate("login") },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                ) {
-                    Text("Sign in with Google")
-                }
-            }
-        }
+// endregion
 
-        // Spotify Provider Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painter = painterResource(R.drawable.spotify), contentDescription = null, tint = Color(0xFF1DB954), modifier = Modifier.size(32.dp))
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text("Spotify", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("Connect to seamlessly import your Spotify playlists and liked songs.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(16.dp))
-                Button(
-                    onClick = { navController.navigate("settings/spotify/login") },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954), contentColor = Color.Black)
+// region Connect library
+
+@Composable
+fun ConnectLibraryPage(
+    onGoogleSignIn: () -> Unit,
+    onSpotifySignIn: () -> Unit,
+) {
+    SetupPage(
+        title = R.string.setup_connect_library,
+        description = R.string.setup_connect_library_desc,
+    ) {
+        val innerTubeCookie by rememberPreference(InnerTubeCookieKey, defaultValue = "")
+        val spotifyCookie by rememberPreference(SpotifySpDcKey, defaultValue = "")
+
+        ProviderCard(
+            icon = R.drawable.music_note,
+            brandColor = YouTubeRed,
+            title = R.string.setup_youtube_music,
+            description = R.string.setup_youtube_music_desc,
+            actionLabel = R.string.setup_sign_in_google,
+            // Same test the sync layer uses to decide whether a YouTube session exists.
+            connected = "SAPISID" in innerTubeCookie,
+            onAction = onGoogleSignIn,
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        ProviderCard(
+            icon = R.drawable.spotify,
+            brandColor = SpotifyGreen,
+            title = R.string.setup_spotify,
+            description = R.string.setup_spotify_desc,
+            actionLabel = R.string.setup_sign_in_spotify,
+            connected = spotifyCookie.isNotEmpty(),
+            onAction = onSpotifySignIn,
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = stringResource(R.string.setup_connect_later),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+}
+
+// Third-party brand colours; intentionally not taken from the app theme.
+private val YouTubeRed = Color(0xFFFF0033)
+private val SpotifyGreen = Color(0xFF1DB954)
+
+@Composable
+private fun ProviderCard(
+    @DrawableRes icon: Int,
+    brandColor: Color,
+    @StringRes title: Int,
+    @StringRes description: Int,
+    @StringRes actionLabel: Int,
+    connected: Boolean,
+    onAction: () -> Unit,
+) {
+    SetupCard {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(
+                    icon = icon,
+                    containerColor = brandColor.copy(alpha = 0.16f),
+                    contentColor = brandColor,
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Text(
+                    text = stringResource(title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(description),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (connected) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Sign in to Spotify")
+                    Icon(
+                        painter = painterResource(R.drawable.check),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.setup_connected),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = onAction,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                ) {
+                    Text(stringResource(actionLabel))
                 }
             }
         }
     }
 }
+
+// endregion
+
+// region Player
+
+private data class LyricsOption(
+    @StringRes val label: Int,
+    val style: LyricsAnimationStyle,
+    val experimental: Boolean,
+)
+
+private val LyricsOptions = listOf(
+    LyricsOption(R.string.setup_lyrics_experimental, LyricsAnimationStyle.FADE, experimental = true),
+    LyricsOption(R.string.setup_lyrics_classic, LyricsAnimationStyle.FADE, experimental = false),
+    LyricsOption(R.string.setup_lyrics_glow, LyricsAnimationStyle.GLOW, experimental = false),
+    LyricsOption(R.string.setup_lyrics_apple, LyricsAnimationStyle.APPLE, experimental = false),
+)
 
 @Composable
 fun PlayerPage() {
-    SetupPageBase(
-        title = "Player Design",
-        description = "Customize the 'Now Playing' screen."
+    SetupPage(
+        title = R.string.setup_player,
+        description = R.string.setup_player_design_desc,
     ) {
-        val (bgStyle, setBgStyle) = rememberEnumPreference(PlayerBackgroundStyleKey, defaultValue = PlayerBackgroundStyle.DEFAULT)
-        val (btnStyle, setBtnStyle) = rememberEnumPreference(PlayerButtonsStyleKey, defaultValue = PlayerButtonsStyle.DEFAULT)
-        val (lyricsStyle, setLyricsStyle) = rememberEnumPreference(LyricsAnimationStyleKey, defaultValue = LyricsAnimationStyle.FADE)
-        val (experimentalLyrics, setExperimentalLyrics) = rememberPreference(ExperimentalLyricsKey, defaultValue = false)
-        
-        // LIVE PREVIEW
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(240.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp)),
-            contentAlignment = Alignment.Center
+        val (backgroundStyle, setBackgroundStyle) =
+            rememberEnumPreference(PlayerBackgroundStyleKey, defaultValue = PlayerBackgroundStyle.DEFAULT)
+        val (buttonsStyle, setButtonsStyle) =
+            rememberEnumPreference(PlayerButtonsStyleKey, defaultValue = PlayerButtonsStyle.DEFAULT)
+        val (lyricsStyle, setLyricsStyle) =
+            rememberEnumPreference(LyricsAnimationStyleKey, defaultValue = LyricsAnimationStyle.FADE)
+        val (experimentalLyrics, setExperimentalLyrics) =
+            rememberPreference(ExperimentalLyricsKey, defaultValue = true)
+
+        PlayerPreview(
+            backgroundStyle = backgroundStyle,
+            buttonsStyle = buttonsStyle,
+            lyricsStyle = lyricsStyle,
+            experimentalLyrics = experimentalLyrics,
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        SectionLabel(R.string.setup_player_background)
+        SegmentedChoice(
+            options = listOf(
+                PlayerBackgroundStyle.DEFAULT to R.string.setup_style_solid,
+                PlayerBackgroundStyle.GRADIENT to R.string.setup_style_gradient,
+                PlayerBackgroundStyle.BLUR to R.string.setup_style_blur,
+            ),
+            selected = backgroundStyle,
+            onSelect = setBackgroundStyle,
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        SectionLabel(R.string.setup_player_buttons)
+        SegmentedChoice(
+            options = listOf(
+                PlayerButtonsStyle.DEFAULT to R.string.setup_style_default,
+                PlayerButtonsStyle.PRIMARY to R.string.setup_style_primary,
+                PlayerButtonsStyle.TERTIARY to R.string.setup_style_tertiary,
+            ),
+            selected = buttonsStyle,
+            onSelect = setButtonsStyle,
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        SectionLabel(R.string.setup_lyrics_style)
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val albumArtUrl = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?auto=format&fit=crop&q=80&w=600"
-            
-            // Backgrounds
-            if (bgStyle == PlayerBackgroundStyle.GRADIENT) {
-                Box(modifier = Modifier.fillMaxSize().background(
-                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                        colors = listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f), MaterialTheme.colorScheme.surfaceContainerHighest)
-                    )
-                ))
-            }
-            if (bgStyle == PlayerBackgroundStyle.BLUR) {
-                AsyncImage(
-                    model = albumArtUrl,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize().blur(24.dp).alpha(0.6f),
-                    contentScale = ContentScale.Crop
+            LyricsOptions.forEach { option ->
+                FilterChip(
+                    selected = experimentalLyrics == option.experimental &&
+                        (option.experimental || lyricsStyle == option.style),
+                    onClick = {
+                        setExperimentalLyrics(option.experimental)
+                        // The experimental renderer has its own motion, so the classic
+                        // animation choice is left as the user last set it.
+                        if (!option.experimental) setLyricsStyle(option.style)
+                    },
+                    label = { Text(stringResource(option.label)) },
                 )
-            }
-
-            Column(modifier = Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Bottom) {
-                // Mock Album Art & Lyrics
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    AsyncImage(
-                        model = albumArtUrl,
-                        contentDescription = null,
-                        modifier = Modifier.size(120.dp).clip(RoundedCornerShape(12.dp)),
-                        contentScale = ContentScale.Crop
-                    )
-                    
-                    Spacer(modifier = Modifier.width(16.dp))
-                    
-                    // Dummy Lyrics Representation
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = if (experimentalLyrics) Alignment.CenterHorizontally else Alignment.Start
-                    ) {
-                        val activeColor = MaterialTheme.colorScheme.onSurface
-                        val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        
-                        val textStyle = if (experimentalLyrics) {
-                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                        } else {
-                            MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
-                        }
-                        
-                        val glowShadow = if (lyricsStyle == LyricsAnimationStyle.GLOW) {
-                            androidx.compose.ui.graphics.Shadow(
-                                color = MaterialTheme.colorScheme.primary,
-                                blurRadius = 12f
-                            )
-                        } else null
-                        
-                        Text(
-                            "This is my",
-                            color = inactiveColor,
-                            style = textStyle,
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-                        Text(
-                            "active lyric",
-                            color = activeColor,
-                            style = textStyle.copy(
-                                shadow = glowShadow,
-                                color = if (lyricsStyle == LyricsAnimationStyle.KARAOKE) MaterialTheme.colorScheme.primary else activeColor
-                            )
-                        )
-                    }
-                }
-                
-                Spacer(modifier = Modifier.weight(1f))
-                
-                // Mock Slider
-                Slider(
-                    value = 0.3f,
-                    onValueChange = {},
-                    modifier = Modifier.fillMaxWidth().height(24.dp)
-                )
-                
-                Spacer(modifier = Modifier.height(16.dp))
-                
-                // Mock Controls
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    val iconColor = when (btnStyle) {
-                        PlayerButtonsStyle.DEFAULT -> MaterialTheme.colorScheme.onSurfaceVariant
-                        PlayerButtonsStyle.PRIMARY -> MaterialTheme.colorScheme.primary
-                        PlayerButtonsStyle.TERTIARY -> MaterialTheme.colorScheme.tertiary
-                    }
-                    val btnBgColor = when (btnStyle) {
-                        PlayerButtonsStyle.DEFAULT -> MaterialTheme.colorScheme.surfaceVariant
-                        PlayerButtonsStyle.PRIMARY -> MaterialTheme.colorScheme.primary
-                        PlayerButtonsStyle.TERTIARY -> MaterialTheme.colorScheme.tertiary
-                    }
-                    val btnIconColor = when (btnStyle) {
-                        PlayerButtonsStyle.DEFAULT -> MaterialTheme.colorScheme.onSurfaceVariant
-                        PlayerButtonsStyle.PRIMARY -> MaterialTheme.colorScheme.onPrimary
-                        PlayerButtonsStyle.TERTIARY -> MaterialTheme.colorScheme.onTertiary
-                    }
-                    
-                    Icon(painter = painterResource(R.drawable.skip_previous), contentDescription = null, tint = iconColor, modifier = Modifier.size(32.dp))
-                    
-                    Box(
-                        modifier = Modifier.size(64.dp).clip(CircleShape).background(btnBgColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(painter = painterResource(R.drawable.play), contentDescription = null, tint = btnIconColor, modifier = Modifier.size(36.dp))
-                    }
-                    
-                    Icon(painter = painterResource(R.drawable.skip_next), contentDescription = null, tint = iconColor, modifier = Modifier.size(32.dp))
-                }
-            }
-        }
-        
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Text("Player Background Style", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                Triple(PlayerBackgroundStyle.DEFAULT, "Solid", null),
-                Triple(PlayerBackgroundStyle.GRADIENT, "Gradient", null),
-                Triple(PlayerBackgroundStyle.BLUR, "Blur", null)
-            ).forEach { (style, label, _) ->
-                val isSelected = bgStyle == style
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
-                        .border(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
-                        .clickable { setBgStyle(style) }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(label, color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                }
-            }
-        }
-        
-        Spacer(modifier = Modifier.height(24.dp))
-        
-        Text("Button Colors", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                Triple(PlayerButtonsStyle.DEFAULT, "Default", null),
-                Triple(PlayerButtonsStyle.PRIMARY, "Primary", null),
-                Triple(PlayerButtonsStyle.TERTIARY, "Tertiary", null)
-            ).forEach { (style, label, _) ->
-                val isSelected = btnStyle == style
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
-                        .border(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
-                        .clickable { setBtnStyle(style) }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(label, color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                }
-            }
-        }
-        
-        Spacer(modifier = Modifier.height(24.dp))
-        
-        Text("Lyrics Style", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                Triple("Classic", LyricsAnimationStyle.FADE, false),
-                Triple("Glow", LyricsAnimationStyle.GLOW, false),
-                Triple("Apple", LyricsAnimationStyle.APPLE, false),
-                Triple("Experimental", LyricsAnimationStyle.FADE, true)
-            ).forEach { (label, animStyle, isExperimental) ->
-                val isSelected = lyricsStyle == animStyle && experimentalLyrics == isExperimental
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
-                        .border(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(12.dp))
-                        .clickable { 
-                            setLyricsStyle(animStyle)
-                            setExperimentalLyrics(isExperimental)
-                        }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(label, color = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                }
             }
         }
     }
 }
+
+@Composable
+private fun PlayerPreview(
+    backgroundStyle: PlayerBackgroundStyle,
+    buttonsStyle: PlayerButtonsStyle,
+    lyricsStyle: LyricsAnimationStyle,
+    experimentalLyrics: Boolean,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    // Stand-in artwork drawn from the theme, so the preview never needs the network.
+    val artworkColor = colorScheme.primaryContainer
+
+    val backgroundModifier = when (backgroundStyle) {
+        PlayerBackgroundStyle.DEFAULT -> Modifier.background(colorScheme.surfaceContainerHighest)
+        PlayerBackgroundStyle.GRADIENT -> Modifier.background(
+            Brush.verticalGradient(
+                listOf(colorScheme.primary.copy(alpha = 0.45f), colorScheme.surfaceContainerHighest),
+            ),
+        )
+        PlayerBackgroundStyle.BLUR -> Modifier
+            .background(artworkColor)
+            .background(colorScheme.surface.copy(alpha = 0.55f))
+    }
+
+    val controlColor by animateColorAsState(
+        targetValue = when (buttonsStyle) {
+            PlayerButtonsStyle.DEFAULT -> colorScheme.onSurfaceVariant
+            PlayerButtonsStyle.PRIMARY -> colorScheme.primary
+            PlayerButtonsStyle.TERTIARY -> colorScheme.tertiary
+        },
+        label = "controlColor",
+    )
+    val playContainerColor by animateColorAsState(
+        targetValue = when (buttonsStyle) {
+            PlayerButtonsStyle.DEFAULT -> colorScheme.surfaceVariant
+            PlayerButtonsStyle.PRIMARY -> colorScheme.primary
+            PlayerButtonsStyle.TERTIARY -> colorScheme.tertiary
+        },
+        label = "playContainerColor",
+    )
+    val playContentColor = when (buttonsStyle) {
+        PlayerButtonsStyle.DEFAULT -> colorScheme.onSurfaceVariant
+        PlayerButtonsStyle.PRIMARY -> colorScheme.onPrimary
+        PlayerButtonsStyle.TERTIARY -> colorScheme.onTertiary
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(PreviewShape)
+            .then(backgroundModifier)
+            .padding(24.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(112.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(artworkColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.music_note),
+                    contentDescription = null,
+                    tint = colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(44.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.width(20.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = if (experimentalLyrics) Alignment.CenterHorizontally else Alignment.Start,
+            ) {
+                val lyricStyle =
+                    if (experimentalLyrics) {
+                        MaterialTheme.typography.titleLarge
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    }.copy(fontWeight = FontWeight.Bold)
+                val showGlow = !experimentalLyrics && lyricsStyle == LyricsAnimationStyle.GLOW
+
+                Text(
+                    text = stringResource(R.string.setup_preview_lyric_inactive),
+                    style = lyricStyle,
+                    color = colorScheme.onSurface.copy(alpha = 0.45f),
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.setup_preview_lyric_active),
+                    style = lyricStyle.copy(
+                        shadow = if (showGlow) Shadow(color = colorScheme.primary, blurRadius = 16f) else null,
+                    ),
+                    color = colorScheme.onSurface,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        LinearProgressIndicator(
+            progress = { 0.35f },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(CircleShape),
+            color = controlColor,
+            trackColor = colorScheme.onSurface.copy(alpha = 0.12f),
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.skip_previous),
+                contentDescription = null,
+                tint = controlColor,
+                modifier = Modifier.size(32.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(playContainerColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.play),
+                    contentDescription = null,
+                    tint = playContentColor,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+            Icon(
+                painter = painterResource(R.drawable.skip_next),
+                contentDescription = null,
+                tint = controlColor,
+                modifier = Modifier.size(32.dp),
+            )
+        }
+    }
+}
+
+// endregion
+
+// region Navigation
+
 @Composable
 fun NavigationPage() {
-    SetupPageBase(
-        title = "Navigation Design",
-        description = "Choose how you want to navigate around the app."
+    SetupPage(
+        title = R.string.setup_navigation,
+        description = R.string.setup_navigation_desc,
     ) {
         val (shifting, setShifting) = rememberPreference(ShiftingBottomNavigationKey, defaultValue = false)
         val (glass, setGlass) = rememberPreference(GlassBottomNavigationKey, defaultValue = false)
-        val (slimNav, setSlimNav) = rememberPreference(SlimNavBarKey, defaultValue = false)
+        val (slim, setSlim) = rememberPreference(SlimNavBarKey, defaultValue = false)
 
-        val demoBackgroundUrl = "https://images.unsplash.com/photo-1620641788415-62d74c3d35f6?auto=format&fit=crop&q=80&w=600"
+        NavigationPreview(shifting = shifting, glass = glass, slim = slim)
 
-        // LIVE PREVIEW
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(200.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp)),
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            // App background simulation
-            AsyncImage(
-                model = demoBackgroundUrl,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+        Spacer(modifier = Modifier.height(28.dp))
+
+        SetupCard {
+            SwitchRow(
+                icon = R.drawable.home_filled,
+                title = stringResource(R.string.pref_shifting_bottom_nav_title),
+                description = stringResource(R.string.pref_shifting_bottom_nav_summary),
+                checked = shifting,
+                onCheckedChange = setShifting,
             )
-            // Dimmer for background
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)))
+            CardDivider()
+            SwitchRow(
+                icon = R.drawable.palette,
+                title = stringResource(R.string.pref_glass_bottom_nav_title),
+                description = stringResource(R.string.pref_glass_bottom_nav_summary),
+                checked = glass,
+                onCheckedChange = setGlass,
+            )
+            CardDivider()
+            SwitchRow(
+                icon = R.drawable.expand_more,
+                title = stringResource(R.string.setup_nav_slim),
+                description = stringResource(R.string.setup_nav_slim_desc),
+                checked = slim,
+                onCheckedChange = setSlim,
+            )
+        }
+    }
+}
 
-            // Mock Nav Bar container
-            val containerHeight = if (shifting) 72.dp else if (slimNav) 64.dp else 80.dp
-            
-            Box(
-                modifier = Modifier
-                    .padding(if (shifting) 16.dp else 0.dp)
-                    .padding(bottom = if (shifting) 8.dp else 0.dp)
-                    .fillMaxWidth()
-                    .height(containerHeight)
-                    .clip(if (shifting) RoundedCornerShape(36.dp) else RoundedCornerShape(0.dp))
-                    .background(
-                        if (glass && shifting) MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
-                        else if (glass) MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
-                        else MaterialTheme.colorScheme.surface
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                // Mocking the real glass effect which duplicates and blurs the album art
-                if (glass) {
-                    AsyncImage(
-                        model = demoBackgroundUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().blur(60.dp)
-                    )
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
-                }
+private val PreviewTabs = listOf(Screens.Home, Screens.Search, Screens.Library)
 
-                if (shifting) {
-                    // MOCK SHIFTING BOTTOM NAV
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)) {
-                        val totalWidth = maxWidth
-                        val gap = 8.dp
-                        val inactiveTabWidth = 56.dp
-                        val totalGaps = gap * 2
-                        val activeTabWidth = totalWidth - totalGaps - (inactiveTabWidth * 2)
-                        
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(gap),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Active Tab (Home)
+@Composable
+private fun NavigationPreview(
+    shifting: Boolean,
+    glass: Boolean,
+    slim: Boolean,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    var selectedTab by remember { mutableStateOf(PreviewTabs.first()) }
+
+    val barHeight by animateDpAsState(
+        targetValue = when {
+            shifting && slim -> 56.dp
+            shifting -> 72.dp
+            slim -> 64.dp
+            else -> 80.dp
+        },
+        label = "barHeight",
+    )
+    val barInset by animateDpAsState(targetValue = if (shifting) 12.dp else 0.dp, label = "barInset")
+    val barCorner by animateDpAsState(targetValue = if (shifting) 36.dp else 0.dp, label = "barCorner")
+    val barColor by animateColorAsState(
+        targetValue = if (glass) colorScheme.surfaceContainer.copy(alpha = 0.6f) else colorScheme.surfaceContainer,
+        label = "barColor",
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(184.dp)
+            .clip(PreviewShape)
+            // Stands in for app content showing behind a translucent bar.
+            .background(colorScheme.primaryContainer)
+            .border(1.dp, colorScheme.outlineVariant, PreviewShape),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(horizontal = barInset)
+                .padding(bottom = barInset)
+                .fillMaxWidth()
+                .height(barHeight)
+                .clip(RoundedCornerShape(barCorner))
+                .background(barColor)
+                .padding(horizontal = 8.dp, vertical = if (shifting) 8.dp else 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PreviewTabs.forEach { tab ->
+                val selected = tab == selectedTab
+                val expanded = shifting && selected
+                // The expanded pill tab takes the leftover width; every other tab is equal.
+                val weight by animateFloatAsState(
+                    targetValue = if (expanded) 3f else 1f,
+                    animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                    label = "tabWeight",
+                )
+                val tabColor by animateColorAsState(
+                    targetValue = if (shifting && selected) colorScheme.primaryContainer else Color.Transparent,
+                    label = "tabColor",
+                )
+                val contentColor =
+                    if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
+
+                Box(
+                    modifier = Modifier
+                        .weight(weight)
+                        .height(if (shifting) barHeight else 64.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(tabColor)
+                        .toggleable(
+                            value = selected,
+                            role = Role.Tab,
+                            onValueChange = { selectedTab = tab },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (shifting) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PreviewTabIcon(tab, selected, contentColor)
+                            if (selected && !slim) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(tab.titleId),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = contentColor,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
                                 modifier = Modifier
-                                    .width(activeTabWidth)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(28.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
+                                    .size(width = 64.dp, height = 32.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) colorScheme.secondaryContainer else Color.Transparent),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                                    Icon(painter = painterResource(R.drawable.home_filled), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    if (!slimNav) {
-                                        Text("Home", color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-                                    }
-                                }
+                                PreviewTabIcon(
+                                    tab = tab,
+                                    selected = selected,
+                                    tint = if (selected) colorScheme.onSecondaryContainer else colorScheme.onSurfaceVariant,
+                                )
                             }
-                            // Inactive Tab (Search)
-                            Box(modifier = Modifier.width(inactiveTabWidth).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                                Icon(painter = painterResource(R.drawable.search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            // Inactive Tab (Library)
-                            Box(modifier = Modifier.width(inactiveTabWidth).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                                Icon(painter = painterResource(R.drawable.library_music), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                } else {
-                    // MOCK STANDARD BOTTOM NAV
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(containerHeight),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Home
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, modifier = Modifier.weight(1f)) {
-                            Box(
-                                modifier = Modifier.size(64.dp, 32.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(painter = painterResource(R.drawable.home_filled), contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                            }
-                            if (!slimNav) {
+                            if (!slim) {
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text("Home", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                        // Search
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, modifier = Modifier.weight(1f)) {
-                            Box(modifier = Modifier.size(64.dp, 32.dp), contentAlignment = Alignment.Center) {
-                                Icon(painter = painterResource(R.drawable.search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (!slimNav) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text("Search", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        // Library
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center, modifier = Modifier.weight(1f)) {
-                            Box(modifier = Modifier.size(64.dp, 32.dp), contentAlignment = Alignment.Center) {
-                                Icon(painter = painterResource(R.drawable.library_music), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (!slimNav) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text("Library", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = stringResource(tab.titleId),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (selected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
                             }
                         }
                     }
                 }
             }
         }
-        
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Material3SettingsGroup(
-            title = "Navigation Bar Options",
-            items = buildList {
-                add(Material3SettingsItem(
-                    title = { Text(stringResource(R.string.pref_shifting_bottom_nav_title)) },
-                    description = { Text(stringResource(R.string.pref_shifting_bottom_nav_summary)) },
-                    icon = painterResource(R.drawable.arrow_upward),
-                    onClick = { setShifting(!shifting) },
-                    trailingContent = { Switch(checked = shifting, onCheckedChange = { setShifting(it) }) }
-                ))
-                add(Material3SettingsItem(
-                    title = { Text(stringResource(R.string.pref_glass_bottom_nav_title)) },
-                    description = { Text(stringResource(R.string.pref_glass_bottom_nav_summary)) },
-                    icon = painterResource(R.drawable.palette),
-                    onClick = { setGlass(!glass) },
-                    trailingContent = { Switch(checked = glass, onCheckedChange = { setGlass(it) }) }
-                ))
-                add(Material3SettingsItem(
-                    title = { Text("Slim Navigation Bar") },
-                    description = { Text("Reduce the height of the bottom navigation bar") },
-                    icon = painterResource(R.drawable.expand_less),
-                    onClick = { setSlimNav(!slimNav) },
-                    trailingContent = { Switch(checked = slimNav, onCheckedChange = { setSlimNav(it) }) }
-                ))
-            }
-        )
     }
 }
+
+@Composable
+private fun PreviewTabIcon(
+    tab: Screens,
+    selected: Boolean,
+    tint: Color,
+) {
+    Icon(
+        painter = painterResource(if (selected) tab.iconIdActive else tab.iconIdInactive),
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier.size(24.dp),
+    )
+}
+
+// endregion
+
+// region Playback and audio
 
 @Composable
 fun PlaybackAudioPage() {
-    SetupPageBase(
-        title = "Playback & Audio",
-        description = "Fine-tune your listening experience."
+    SetupPage(
+        title = R.string.setup_audio_playback,
+        description = R.string.setup_audio_playback_desc,
     ) {
         val (audioQuality, setAudioQuality) = rememberEnumPreference(AudioQualityKey, defaultValue = AudioQuality.AUTO)
-        val (audioNormalization, setAudioNormalization) = rememberPreference(AudioNormalizationKey, defaultValue = false)
+        val (audioNormalization, setAudioNormalization) = rememberPreference(AudioNormalizationKey, defaultValue = true)
         val (skipSilence, setSkipSilence) = rememberPreference(SkipSilenceKey, defaultValue = false)
         val (crossfade, setCrossfade) = rememberPreference(CrossfadeEnabledKey, defaultValue = false)
 
-        Material3SettingsGroup(
-            title = "Audio Settings",
-            items = buildList {
-                add(Material3SettingsItem(
-                    title = { Text("Audio Quality") },
-                    description = { Text("Default streaming quality") },
-                    icon = painterResource(R.drawable.graphic_eq),
-                    onClick = {
-                        val next = when (audioQuality) {
-                            AudioQuality.AUTO -> AudioQuality.HIGH
-                            AudioQuality.HIGH -> AudioQuality.LOW
-                            AudioQuality.LOW -> AudioQuality.AUTO
-                        }
-                        setAudioQuality(next)
-                    },
-                    trailingContent = {
-                        Text(
-                            text = when (audioQuality) {
-                                AudioQuality.AUTO -> "Auto"
-                                AudioQuality.HIGH -> "High"
-                                AudioQuality.LOW -> "Low"
-                            },
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                ))
-                add(Material3SettingsItem(
-                    title = { Text("Audio Normalization") },
-                    description = { Text("Keep volume consistent across tracks") },
-                    icon = painterResource(R.drawable.volume_up),
-                    onClick = { setAudioNormalization(!audioNormalization) },
-                    trailingContent = { Switch(checked = audioNormalization, onCheckedChange = { setAudioNormalization(it) }) }
-                ))
-            }
+        SectionLabel(R.string.setup_audio_quality)
+        SegmentedChoice(
+            options = listOf(
+                AudioQuality.AUTO to R.string.setup_quality_auto,
+                AudioQuality.HIGH to R.string.setup_quality_high,
+                AudioQuality.LOW to R.string.setup_quality_low,
+            ),
+            selected = audioQuality,
+            onSelect = setAudioQuality,
         )
-        
-        Material3SettingsGroup(
-            title = "Playback Settings",
-            items = buildList {
-                add(Material3SettingsItem(
-                    title = { Text("Skip Silence") },
-                    description = { Text("Automatically skip silent sections in tracks") },
-                    icon = painterResource(R.drawable.skip_next),
-                    onClick = { setSkipSilence(!skipSilence) },
-                    trailingContent = { Switch(checked = skipSilence, onCheckedChange = { setSkipSilence(it) }) }
-                ))
-                add(Material3SettingsItem(
-                    title = { Text("Crossfade") },
-                    description = { Text("Smoothly transition between tracks") },
-                    icon = painterResource(R.drawable.shuffle),
-                    onClick = { setCrossfade(!crossfade) },
-                    trailingContent = { Switch(checked = crossfade, onCheckedChange = { setCrossfade(it) }) }
-                ))
-            }
-        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        SetupCard {
+            SwitchRow(
+                icon = R.drawable.volume_up,
+                title = stringResource(R.string.setup_audio_normalization),
+                description = stringResource(R.string.setup_audio_normalization_desc),
+                checked = audioNormalization,
+                onCheckedChange = setAudioNormalization,
+            )
+            CardDivider()
+            SwitchRow(
+                icon = R.drawable.skip_next,
+                title = stringResource(R.string.setup_skip_silence),
+                description = stringResource(R.string.setup_skip_silence_desc),
+                checked = skipSilence,
+                onCheckedChange = setSkipSilence,
+            )
+            CardDivider()
+            SwitchRow(
+                icon = R.drawable.shuffle,
+                title = stringResource(R.string.setup_crossfade),
+                description = stringResource(R.string.setup_crossfade_desc),
+                checked = crossfade,
+                onCheckedChange = setCrossfade,
+            )
+        }
     }
 }
+
+// endregion
+
+// region Content and data
 
 @Composable
 fun ContentDataPage() {
-    SetupPageBase(
-        title = "Content & Data",
-        description = "Tailor what kind of content you want to see."
+    SetupPage(
+        title = R.string.setup_content_data,
+        description = R.string.setup_experience_desc,
     ) {
         val (hideExplicit, setHideExplicit) = rememberPreference(HideExplicitKey, defaultValue = false)
         val (hideShorts, setHideShorts) = rememberPreference(HideYoutubeShortsKey, defaultValue = false)
-        val (crashReporting, setCrashReporting) = rememberPreference(CrashReportingEnabledKey, defaultValue = false)
+        val (crashReporting, setCrashReporting) = rememberPreference(CrashReportingEnabledKey, defaultValue = true)
 
-        Material3SettingsGroup(
-            title = "Content Filters",
-            items = buildList {
-                add(Material3SettingsItem(
-                    title = { Text("Hide Explicit Content") },
-                    description = { Text("Filter out tracks marked as explicit") },
-                    icon = painterResource(R.drawable.explicit),
-                    onClick = { setHideExplicit(!hideExplicit) },
-                    trailingContent = { Switch(checked = hideExplicit, onCheckedChange = { setHideExplicit(it) }) }
-                ))
-                add(Material3SettingsItem(
-                    title = { Text("Hide YouTube Shorts") },
-                    description = { Text("Remove short videos from feeds") },
-                    icon = painterResource(R.drawable.close),
-                    onClick = { setHideShorts(!hideShorts) },
-                    trailingContent = { Switch(checked = hideShorts, onCheckedChange = { setHideShorts(it) }) }
-                ))
-            }
-        )
-        
-        Material3SettingsGroup(
-            title = "Privacy & Data",
-            items = buildList {
-                add(Material3SettingsItem(
-                    title = { Text("Crash Reporting") },
-                    description = { Text("Automatically send crash reports to help improve the app") },
-                    icon = painterResource(R.drawable.bug_report),
-                    onClick = { setCrashReporting(!crashReporting) },
-                    trailingContent = { Switch(checked = crashReporting, onCheckedChange = { setCrashReporting(it) }) }
-                ))
-            }
-        )
+        SetupCard {
+            SwitchRow(
+                icon = R.drawable.explicit,
+                title = stringResource(R.string.setup_hide_explicit),
+                description = stringResource(R.string.setup_hide_explicit_desc),
+                checked = hideExplicit,
+                onCheckedChange = setHideExplicit,
+            )
+            CardDivider()
+            SwitchRow(
+                icon = R.drawable.hide_image,
+                title = stringResource(R.string.setup_hide_shorts),
+                description = stringResource(R.string.setup_hide_shorts_desc),
+                checked = hideShorts,
+                onCheckedChange = setHideShorts,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SetupCard {
+            SwitchRow(
+                icon = R.drawable.bug_report,
+                title = stringResource(R.string.setup_crash_reporting),
+                description = stringResource(
+                    if (CrashReporter.isAutomaticReportingAvailable) {
+                        R.string.setup_crash_reporting_desc
+                    } else {
+                        R.string.setup_crash_reporting_desc_manual
+                    },
+                ),
+                checked = crashReporting,
+                onCheckedChange = setCrashReporting,
+            )
+        }
     }
 }
+
+// endregion

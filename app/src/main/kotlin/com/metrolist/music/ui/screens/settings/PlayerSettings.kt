@@ -44,10 +44,12 @@ import com.metrolist.music.constants.AudioOffload
 import com.metrolist.music.constants.AudioQuality
 import com.metrolist.music.constants.AudioQualityKey
 import com.metrolist.music.constants.AutoDownloadOnLikeKey
+import com.metrolist.music.constants.AutoDownloadSavedCollectionsKey
 import com.metrolist.music.constants.CrossfadeDurationKey
 import com.metrolist.music.constants.CrossfadeEnabledKey
 import com.metrolist.music.constants.CrossfadeGaplessKey
 import com.metrolist.music.constants.AutoLoadMoreKey
+import com.metrolist.music.constants.SwipeToRemoveFromQueueWhenLockedKey
 import com.metrolist.music.constants.AutoSkipNextOnErrorKey
 import com.metrolist.music.constants.DisableLoadMoreWhenRepeatAllKey
 import com.metrolist.music.constants.EnableGoogleCastKey
@@ -108,6 +110,10 @@ fun PlayerSettings(
         CrossfadeGaplessKey,
         defaultValue = true
     )
+    val (swipeToRemoveWhenLocked, onSwipeToRemoveWhenLockedChange) = rememberPreference(
+        SwipeToRemoveFromQueueWhenLockedKey,
+        defaultValue = false
+    )
     val (persistentQueue, onPersistentQueueChange) = rememberPreference(
         PersistentQueueKey,
         defaultValue = true
@@ -159,6 +165,10 @@ fun PlayerSettings(
     )
     val (autoDownloadOnLike, onAutoDownloadOnLikeChange) = rememberPreference(
         AutoDownloadOnLikeKey,
+        defaultValue = false
+    )
+    val (autoDownloadSavedCollections, onAutoDownloadSavedCollectionsChange) = rememberPreference(
+        AutoDownloadSavedCollectionsKey,
         defaultValue = false
     )
     val (similarContentEnabled, similarContentEnabledChange) = rememberPreference(
@@ -817,6 +827,27 @@ fun PlayerSettings(
                     onClick = { onAutoDownloadOnLikeChange(!autoDownloadOnLike) }
                 ),
                 Material3SettingsItem(
+                    icon = painterResource(R.drawable.download),
+                    title = { Text(stringResource(R.string.auto_download_saved_collections)) },
+                    description = { Text(stringResource(R.string.auto_download_saved_collections_desc)) },
+                    trailingContent = {
+                        Switch(
+                            checked = autoDownloadSavedCollections,
+                            onCheckedChange = onAutoDownloadSavedCollectionsChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (autoDownloadSavedCollections) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onAutoDownloadSavedCollectionsChange(!autoDownloadSavedCollections) }
+                ),
+                Material3SettingsItem(
                     icon = painterResource(R.drawable.similar),
                     title = { Text(stringResource(R.string.enable_similar_content)) },
                     description = { Text(stringResource(R.string.similar_content_desc)) },
@@ -941,6 +972,27 @@ fun PlayerSettings(
                         )
                     },
                     onClick = { onAutoSkipNextOnErrorChange(!autoSkipNextOnError) }
+                ),
+                Material3SettingsItem(
+                    icon = painterResource(R.drawable.swipe),
+                    title = { Text(stringResource(R.string.swipe_to_remove_from_locked_queue)) },
+                    description = { Text(stringResource(R.string.swipe_to_remove_from_locked_queue_desc)) },
+                    trailingContent = {
+                        Switch(
+                            checked = swipeToRemoveWhenLocked,
+                            onCheckedChange = onSwipeToRemoveWhenLockedChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (swipeToRemoveWhenLocked) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onSwipeToRemoveWhenLockedChange(!swipeToRemoveWhenLocked) }
                 )
             )
         )

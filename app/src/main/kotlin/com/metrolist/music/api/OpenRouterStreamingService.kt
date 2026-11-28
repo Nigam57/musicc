@@ -5,6 +5,7 @@
 
 package com.metrolist.music.api
 
+import com.metrolist.innertube.utils.SharedOkHttp
 import com.metrolist.music.constants.OpenRouterDefaultBaseUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +17,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import timber.log.Timber
@@ -25,8 +25,8 @@ import kotlinx.coroutines.flow.flow
 
 object OpenRouterStreamingService {
     private val client =
-        OkHttpClient
-            .Builder()
+        SharedOkHttp.base
+            .newBuilder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -67,8 +67,8 @@ object OpenRouterStreamingService {
                         .apply {
                             if (apiKey.isNotBlank()) addHeader("Authorization", "Bearer ${apiKey.trim()}")
                         }.addHeader("Content-Type", "application/json")
-                        .addHeader("HTTP-Referer", "https://github.com/MetrolistGroup/Metrolist")
-                        .addHeader("X-Title", "Metrolist")
+                        .addHeader("HTTP-Referer", "https://github.com/Nigam57/musicc")
+                        .addHeader("X-Title", "Neuma")
                         .post(body.toString().toRequestBody(jsonMediaType))
                         .build()
 

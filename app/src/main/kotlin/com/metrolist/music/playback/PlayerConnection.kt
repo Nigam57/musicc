@@ -107,7 +107,7 @@ class PlayerConnection(
                 Triple(
                     initialPlayer.playbackState,
                     initialPlayer.playWhenReady,
-                    initialPlayer.playWhenReady && initialPlayer.playbackState != STATE_ENDED,
+                    isPlayingState(initialPlayer.playbackState, initialPlayer.playWhenReady),
                 )
             } else {
                 Timber.tag(TAG).w("Player not ready during construction; using safe defaults")
@@ -125,7 +125,7 @@ class PlayerConnection(
         playWhenReady = MutableStateFlow(initialState.second)
         isPlaying =
             combine(playbackState, playWhenReady) { state, ready ->
-                ready && state != STATE_ENDED
+                isPlayingState(state, ready)
             }.stateIn(
                 scope,
                 SharingStarted.Lazily,
@@ -673,3 +673,11 @@ class PlayerConnection(
         }
     }
 }
+
+/**
+ * Whether the UI should present playback as running. Idle is excluded because a failed load
+ * (for example while offline) leaves the player idle with play still requested, which showed
+ * a pause button for a song that was not playing.
+ */
+internal fun isPlayingState(playbackState: Int, playWhenReady: Boolean): Boolean =
+    playWhenReady && playbackState != STATE_ENDED && playbackState != Player.STATE_IDLE

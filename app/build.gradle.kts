@@ -24,6 +24,7 @@ plugins {
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.protobuf)
+    alias(libs.plugins.baselineprofile)
 }
 
 android {
@@ -31,11 +32,11 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = applicationIdOverride ?: "com.neuma.app.debug1"
+        applicationId = applicationIdOverride ?: "com.neuma.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = 2
+        versionName = "0.1.0"
         resValue("string", "app_name", appNameOverride ?: "Neuma")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -50,15 +51,12 @@ android {
         buildConfigField("Long", "DISCORD_APP_ID", "1122588147690623046L")
         buildConfigField("String", "ARCHITECTURE", "\"universal\"")
 
-        // Crash reporting target: GitHub repo (owner/name) where Issues are created,
-        // and a fine-grained PAT with issues:write scoped to that repo only.
-        // Both must be present at build time for reporting to be active at runtime.
+        // Crash reporting target: GitHub repo (owner/name) where Issues are created.
+        // CRASH_REPORT_TOKEN is set per build type below: debug builds may embed a token
+        // for automatic reporting, release builds never do.
         val crashRepo = localProperties.getProperty("CRASH_REPORT_REPO")
             ?: System.getenv("CRASH_REPORT_REPO") ?: "Nigam57/musicc"
-        val crashToken = localProperties.getProperty("CRASH_REPORT_TOKEN")
-            ?: System.getenv("CRASH_REPORT_TOKEN") ?: ""
         buildConfigField("String", "CRASH_REPORT_REPO", "\"$crashRepo\"")
-        buildConfigField("String", "CRASH_REPORT_TOKEN", "\"$crashToken\"")
     }
 
     flavorDimensions += listOf("variant")
@@ -119,6 +117,9 @@ android {
             isShrinkResources = true
             isCrunchPngs = false
             isDebuggable = false
+            // Anything compiled into a published APK can be extracted, so release builds
+            // never carry a token; users file crash reports manually from the crash screen.
+            buildConfigField("String", "CRASH_REPORT_TOKEN", "\"\"")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -132,6 +133,10 @@ android {
                 applicationIdSuffix = ".debug"
             }
             isDebuggable = true
+            // Fine-grained PAT with issues:write scoped to CRASH_REPORT_REPO only.
+            val crashToken = localProperties.getProperty("CRASH_REPORT_TOKEN")
+                ?: System.getenv("CRASH_REPORT_TOKEN") ?: ""
+            buildConfigField("String", "CRASH_REPORT_TOKEN", "\"$crashToken\"")
             if (appNameOverride == null) {
                 resValue("string", "app_name", "Neuma Debug 1")
             }
@@ -146,6 +151,19 @@ android {
             ndk {
                 debugSymbolLevel = "FULL"
             }
+        }
+    }
+
+    buildTypes {
+        // Plugin-generated build types; give them a signature so they install without a release keystore.
+        // Like release, these never embed a crash-report token.
+        create("benchmarkRelease") {
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "CRASH_REPORT_TOKEN", "\"\"")
+        }
+        create("nonMinifiedRelease") {
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "CRASH_REPORT_TOKEN", "\"\"")
         }
     }
 
@@ -172,6 +190,13 @@ android {
     dependenciesInfo {
         includeInApk = false
         includeInBundle = false
+    }
+
+    testOptions {
+        unitTests {
+            // Robolectric tests resolve app resources and the merged manifest.
+            isIncludeAndroidResources = true
+        }
     }
 
     lint {
@@ -229,6 +254,8 @@ configurations.configureEach {
 }
 
 dependencies {
+    implementation(libs.profileinstaller)
+    "baselineProfile"(project(":baselineprofile"))
     implementation(libs.guava)
     implementation(libs.coroutines.guava)
 
@@ -289,6 +316,7 @@ dependencies {
     implementation(libs.ktor.client.cio)
     implementation(libs.ktor.client.content.negotiation)
     implementation(libs.ktor.serialization.json)
+    implementation(libs.kaml)
 
     // Protobuf for message serialization (lite version for Android)
     implementation(libs.protobuf.javalite)
@@ -299,6 +327,9 @@ dependencies {
     implementation(libs.timber)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.ktor.client.mock)
     implementation(libs.lifecycle.process)
     implementation(libs.ktor.client.encoding)
 }

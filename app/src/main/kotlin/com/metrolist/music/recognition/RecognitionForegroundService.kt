@@ -26,6 +26,7 @@ import com.metrolist.music.R
 import com.metrolist.music.db.DatabaseDao
 import com.metrolist.music.db.entities.RecognitionHistory
 import com.metrolist.music.widget.MusicRecognizerWidgetReceiver
+import com.metrolist.music.widget.WidgetActionReceiver
 import com.metrolist.shazamkit.models.RecognitionResult
 import com.metrolist.shazamkit.models.RecognitionStatus
 import dagger.hilt.EntryPoint
@@ -514,7 +515,7 @@ class RecognitionForegroundService : Service() {
 
     private fun updateAllWidgets() {
         sendBroadcast(
-            Intent(this, MusicRecognizerWidgetReceiver::class.java).apply {
+            Intent(this, WidgetActionReceiver::class.java).apply {
                 action = MusicRecognizerWidgetReceiver.ACTION_UPDATE_WIDGET
             },
         )

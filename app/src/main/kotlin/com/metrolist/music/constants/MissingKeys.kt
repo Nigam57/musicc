@@ -21,10 +21,11 @@ val ShowMostStatsPlaylistsKey = booleanPreferencesKey("show_most_stats_playlists
 
 val AndroidAutoSearchLocalLimitKey = androidx.datastore.preferences.core.intPreferencesKey("android_auto_search_local_limit")
 
+// Reference levels match upstream Metrolist; AGGRESSIVE doubles as the YouTube
+// legacy loudness reference, so changing it shifts normalised playback volume.
 enum class LoudnessLevel(val targetLufs: Float) {
-    NORMAL(-14f),
+    AGGRESSIVE(-7f),
     LOUD(-11f),
-    QUIET(-23f),
     BALANCED(-14f),
-    AGGRESSIVE(-11f)
+    QUIET(-19f),
 }

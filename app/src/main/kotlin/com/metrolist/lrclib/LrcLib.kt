@@ -3,6 +3,7 @@ package com.metrolist.lrclib
 import com.metrolist.lrclib.models.Track
 import com.metrolist.lrclib.models.bestMatchingFor
 import com.metrolist.lrclib.models.bestMatchingForRelaxed
+import com.metrolist.lrclib.models.withWordSyncedLyrics
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.cio.CIO
@@ -83,7 +84,7 @@ object LrcLib {
             if (trackName != null) parameter("track_name", trackName)
             if (artistName != null) parameter("artist_name", artistName)
             if (albumName != null) parameter("album_name", albumName)
-        }.body<List<Track>>()
+        }.body<List<Track>>().map { it.withWordSyncedLyrics() }
     }.getOrDefault(emptyList())
 
     private suspend fun queryLyrics(

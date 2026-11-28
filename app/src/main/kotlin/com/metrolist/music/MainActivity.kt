@@ -12,12 +12,15 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.BadParcelableException
 import android.os.Build
 import android.os.Bundle
 import com.metrolist.music.ui.screens.setup.SetupWizardScreen
 import com.metrolist.music.constants.HasSeenSetupWizardKey
 import android.os.IBinder
+import android.os.SystemClock
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -75,6 +78,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -92,6 +96,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -129,11 +134,13 @@ import com.metrolist.music.constants.AppBarHeight
 import com.metrolist.music.constants.AppLanguageKey
 import com.metrolist.music.constants.CheckForUpdatesKey
 import com.metrolist.music.constants.DarkModeKey
+import com.metrolist.music.constants.ChipSortTypeKey
 import com.metrolist.music.constants.DefaultOpenTabKey
 import com.metrolist.music.constants.DisableScreenshotKey
 import com.metrolist.music.constants.DynamicThemeKey
 import com.metrolist.music.constants.EnableHighRefreshRateKey
 import com.metrolist.music.constants.ExperimentalLyricsKey
+import com.metrolist.music.constants.LibraryFilter
 import com.metrolist.music.constants.LastSeenVersionKey
 import com.metrolist.music.constants.ListenTogetherInTopBarKey
 import com.metrolist.music.constants.ListenTogetherUsernameKey
@@ -190,9 +197,13 @@ import com.metrolist.music.ui.theme.MetrolistTheme
 import com.metrolist.music.ui.theme.extractThemeColor
 import com.metrolist.music.ui.utils.appBarScrollBehavior
 import com.metrolist.music.ui.utils.resetHeightOffset
+import com.metrolist.music.utils.DeepLinkRoutes
+import com.metrolist.music.utils.InternalIntents
 import com.metrolist.music.utils.SyncUtils
 import com.metrolist.music.utils.Updater
+import com.metrolist.music.utils.awaitPreferencesSnapshot
 import com.metrolist.music.utils.dataStore
+import com.metrolist.music.utils.isPreferencesSnapshotReady
 import androidx.datastore.preferences.core.edit
 import com.metrolist.music.utils.get
 import com.metrolist.music.utils.rememberEnumPreference
@@ -227,6 +238,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_WIDGET_TARGET_TYPE = "widget_target_type"
         const val EXTRA_WIDGET_TARGET_ID = "widget_target_id"
 
+        private const val PREFERENCES_SPLASH_HOLD_MS = 3_000L
         private const val ACTION_SEARCH = "com.metrolist.music.action.SEARCH"
         private const val ACTION_LIBRARY = "com.metrolist.music.action.LIBRARY"
         const val ACTION_RECOGNITION = "com.metrolist.music.action.RECOGNITION"
@@ -236,8 +248,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var database: MusicDatabase
 
+    // Lazy so building the caches, DownloadManager and download index is not done on the main
+    // thread inside super.onCreate; it is warmed on IO from onCreate instead.
     @Inject
-    lateinit var downloadUtil: DownloadUtil
+    lateinit var downloadUtilLazy: dagger.Lazy<DownloadUtil>
 
     @Inject
     lateinit var syncUtils: SyncUtils
@@ -410,16 +424,49 @@ class MainActivity : ComponentActivity() {
                 }
         }
 
+        lifecycleScope.launch(Dispatchers.IO) { downloadUtilLazy.get() }
+
+        holdFirstFrameUntilPreferencesLoad()
+
         setContent {
-            MetrolistApp(
-                latestVersionName = latestVersionName,
-                onLatestVersionNameChange = { latestVersionName = it },
-                playerConnection = playerConnectionSnapshot,
-                database = database,
-                downloadUtil = downloadUtil,
-                syncUtils = syncUtils,
-            )
+            // Compose nothing until the stored preferences are in memory. Every preference
+            // state then starts at its saved value, so the setup wizard and the default
+            // theme are never drawn for a user who has already configured the app.
+            val preferencesLoaded by produceState(initialValue = isPreferencesSnapshotReady()) {
+                awaitPreferencesSnapshot()
+                value = true
+            }
+            if (preferencesLoaded) {
+                MetrolistApp(
+                    latestVersionName = latestVersionName,
+                    onLatestVersionNameChange = { latestVersionName = it },
+                    playerConnection = playerConnectionSnapshot,
+                    database = database,
+                    downloadUtil = downloadUtilLazy.get(),
+                    syncUtils = syncUtils,
+                )
+            }
         }
+    }
+
+    /**
+     * Keeps the system splash screen up (by vetoing the first draw) while the preferences
+     * load, instead of showing an empty window. Bounded so a slow or failing read can
+     * never leave the app stuck on the splash screen.
+     */
+    private fun holdFirstFrameUntilPreferencesLoad() {
+        if (isPreferencesSnapshotReady()) return
+        val content = findViewById<View>(android.R.id.content)
+        val deadline = SystemClock.uptimeMillis() + PREFERENCES_SPLASH_HOLD_MS
+        content.viewTreeObserver.addOnPreDrawListener(
+            object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    val ready = isPreferencesSnapshotReady() || SystemClock.uptimeMillis() >= deadline
+                    if (ready) content.viewTreeObserver.removeOnPreDrawListener(this)
+                    return ready
+                }
+            },
+        )
     }
 
     @SuppressLint("UnusedMaterial3ScaffoldPaddingParameter")
@@ -445,7 +492,11 @@ class MainActivity : ComponentActivity() {
 
                         Updater.checkForUpdate().onSuccess { (releaseInfo, hasUpdate) ->
                             if (releaseInfo != null) {
-                                onLatestVersionNameChange(releaseInfo.versionName)
+                                // Screens show "update available" whenever this differs from the
+                                // installed version, so only expose a release that is actually newer.
+                                onLatestVersionNameChange(
+                                    if (hasUpdate) releaseInfo.versionName else BuildConfig.VERSION_NAME,
+                                )
                                 if (hasUpdate && notifEnabled) {
                                     val downloadUrl = Updater.getDownloadUrlForCurrentVariant(releaseInfo)
                                     if (downloadUrl != null) {
@@ -562,6 +613,8 @@ class MainActivity : ComponentActivity() {
                                     ImageRequest
                                         .Builder(this@MainActivity)
                                         .data(song.thumbnailUrl)
+                                        // Palette downsamples to ~112px anyway; decoding the full artwork is wasted work.
+                                        .size(128, 128)
                                         .allowHardware(false)
                                         .memoryCachePolicy(CachePolicy.ENABLED)
                                         .diskCachePolicy(CachePolicy.ENABLED)
@@ -609,27 +662,19 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(Unit) {
                     val lastSeenVersion = dataStore.data.first()[LastSeenVersionKey] ?: ""
                     val currentVersion = BuildConfig.VERSION_NAME
-                    if (lastSeenVersion != currentVersion) {
+                    if (lastSeenVersion.isEmpty()) {
+                        // Fresh install: there is no previous version to describe changes from.
+                        dataStore.edit { it[LastSeenVersionKey] = currentVersion }
+                    } else if (lastSeenVersion != currentVersion) {
                         showChangelog.value = true
                     }
 
                     // SimpMusic Removal Migration
                     if (dataStore.data.first()[SimpMusicMigrationDoneKey] != true) {
                         dataStore.edit { settings ->
-                            // Remove SimpMusic from serialized order string and append Paxsenix if missing
-                            val currentOrder = settings[LyricsProviderOrderKey] ?: ""
-                            if (currentOrder.contains("SimpMusic") || !currentOrder.contains("Paxsenix")) {
-                                val orderList = currentOrder.split(",")
-                                    .map { it.trim() }
-                                    .filter { it.isNotBlank() && it != "SimpMusic" }
-                                    .toMutableList()
-                                
-                                if (!orderList.contains("Paxsenix")) {
-                                    orderList.add("Paxsenix")
-                                }
-                                
-                                settings[LyricsProviderOrderKey] = orderList.joinToString(",")
-                            }
+                            LyricsProviderRegistry
+                                .migrateRemovedProviders(settings[LyricsProviderOrderKey].orEmpty())
+                                ?.let { settings[LyricsProviderOrderKey] = it }
 
                             // Reset preferred provider if it was SimpMusic
                             if (settings[PreferredLyricsProviderKey] == "SIMPMUSIC") {
@@ -670,11 +715,26 @@ class MainActivity : ComponentActivity() {
                 val tabOpenedFromShortcut =
                     remember {
                         when (intent?.action) {
-                            ACTION_SEARCH -> NavigationTab.LIBRARY
-                            ACTION_LIBRARY -> NavigationTab.SEARCH
+                            ACTION_SEARCH -> NavigationTab.SEARCH
+                            ACTION_LIBRARY -> NavigationTab.LIBRARY
                             else -> null
                         }
                     }
+
+                // Downloads and Podcasts are Library sub-sections: start on Library, then open the
+                // downloaded auto playlist or preselect the Podcasts chip. Applied once per launch.
+                var defaultTabApplied by rememberSaveable { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    if (defaultTabApplied) return@LaunchedEffect
+                    defaultTabApplied = true
+                    if (tabOpenedFromShortcut != null || intent?.data != null) return@LaunchedEffect
+                    when (defaultOpenTab) {
+                        NavigationTab.DOWNLOADS -> navController.navigate("auto_playlist/downloaded")
+                        NavigationTab.PODCASTS ->
+                            dataStore.edit { it[ChipSortTypeKey] = LibraryFilter.PODCASTS.name }
+                        else -> Unit
+                    }
+                }
 
                 val topLevelScreens =
                     remember {
@@ -944,7 +1004,7 @@ class MainActivity : ComponentActivity() {
                                 enter = fadeIn(animationSpec = tween(durationMillis = 300)),
                                 exit = fadeOut(animationSpec = tween(durationMillis = 200)),
                             ) {
-                                Row {
+                                Row(Modifier.hiddenFromAccessibilityWhen(playerBottomSheetState.isExpanded)) {
                                     TopAppBar(
                                         title = {
                                             Text(
@@ -1100,6 +1160,7 @@ class MainActivity : ComponentActivity() {
                                         modifier =
                                             Modifier
                                                 .align(Alignment.BottomCenter)
+                                                .hiddenFromAccessibilityWhen(playerBottomSheetState.isExpanded)
                                                 .height(bottomInset + navPadding)
                                                 // Use graphicsLayer instead of offset to avoid recomposition
                                                 // graphicsLayer runs during draw phase, not composition phase
@@ -1170,7 +1231,11 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxSize()
                                 .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
                     ) {
-                        Row(Modifier.fillMaxSize()) {
+                        Row(
+                            Modifier
+                                .fillMaxSize()
+                                .hiddenFromAccessibilityWhen(playerBottomSheetState.isExpanded),
+                        ) {
                             val onRailItemClick: (Screens, Boolean) -> Unit =
                                 remember(navController, coroutineScope, topAppBarScrollBehavior, playerBottomSheetState) {
                                     { screen: Screens, isSelected: Boolean ->
@@ -1221,7 +1286,8 @@ class MainActivity : ComponentActivity() {
                                         when (tabOpenedFromShortcut ?: defaultOpenTab) {
                                             NavigationTab.HOME -> Screens.Home
                                             NavigationTab.LIBRARY -> Screens.Library
-                                            else -> Screens.Home
+                                            NavigationTab.SEARCH -> Screens.Search
+                                            NavigationTab.DOWNLOADS, NavigationTab.PODCASTS -> Screens.Library
                                         }.route,
                                     // Enter Transition
                                     enterTransition = {
@@ -1342,7 +1408,10 @@ class MainActivity : ComponentActivity() {
         navController: NavHostController,
     ) {
         if (intent.action != ACTION_RECOGNITION) return
-        val autoStart = intent.getBooleanExtra(EXTRA_AUTO_START_RECOGNITION, false)
+        // The RECOGNITION action is exported, so only intents marked by this app (from
+        // RecognitionLaunchActivity) may start listening without a tap.
+        val autoStart = InternalIntents.isInternal(this, intent) &&
+            intent.getBooleanExtra(EXTRA_AUTO_START_RECOGNITION, false)
         intent.action = null
         intent.removeExtra(EXTRA_AUTO_START_RECOGNITION)
         navController.navigate(if (autoStart) "recognition?autoStart=true" else "recognition") {
@@ -1354,9 +1423,22 @@ class MainActivity : ComponentActivity() {
         intent: Intent,
         navController: NavHostController,
     ) {
-        val uri = intent.data ?: intent.extras?.getString(Intent.EXTRA_TEXT)?.toUri() ?: return
+        val sharedText =
+            if (intent.data == null) {
+                try {
+                    intent.getStringExtra(Intent.EXTRA_TEXT)?.also { intent.removeExtra(Intent.EXTRA_TEXT) }
+                } catch (e: BadParcelableException) {
+                    // Extras from another app could not be unparcelled; ignore them.
+                    Timber.w(e, "Ignoring malformed share intent extras")
+                    null
+                }
+            } else {
+                null
+            }
+        val uri = intent.data ?: sharedText?.toUri() ?: return
         intent.data = null
-        intent.removeExtra(Intent.EXTRA_TEXT)
+        // Opaque URIs (e.g. shared "mailto:" text) throw on getQueryParameter and are never links.
+        if (!uri.isHierarchical) return
         val coroutineScope = lifecycle.coroutineScope
 
         val listenCode =
@@ -1380,32 +1462,28 @@ class MainActivity : ComponentActivity() {
                                 .onSuccess { songs ->
                                     songs.firstOrNull()?.album?.id?.let { browseId ->
                                         withContext(Dispatchers.Main) {
-                                            navController.navigate("album/$browseId")
+                                            navController.navigateToDeepLink(DeepLinkRoutes.album(browseId))
                                         }
                                     }
                                 }.onFailure { reportException(it) }
                         }
                     } else {
-                        navController.navigate("online_playlist/$playlistId")
+                        navController.navigateToDeepLink(DeepLinkRoutes.onlinePlaylist(playlistId))
                     }
                 }
             }
 
             "browse" -> {
-                uri.lastPathSegment?.let { browseId ->
-                    navController.navigate("album/$browseId")
-                }
+                navController.navigateToDeepLink(DeepLinkRoutes.album(uri.lastPathSegment))
             }
 
             "channel", "c" -> {
-                uri.lastPathSegment?.let { artistId ->
-                    navController.navigate("artist/$artistId")
-                }
+                navController.navigateToDeepLink(DeepLinkRoutes.artist(uri.lastPathSegment))
             }
 
             "search" -> {
                 uri.getQueryParameter("q")?.let {
-                    navController.navigate("search/${URLEncoder.encode(it, "UTF-8")}")
+                    navController.navigateToDeepLink("search/${URLEncoder.encode(it, "UTF-8")}")
                 }
             }
 
@@ -1459,6 +1537,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Navigates to a route built from an external link without letting a bad link crash the app. */
+    private fun NavHostController.navigateToDeepLink(route: String?) {
+        if (route == null) return
+        try {
+            navigate(route)
+        } catch (e: IllegalArgumentException) {
+            Timber.w(e, "Ignoring deep link to unknown route %s", route)
+        }
+    }
+
     @SuppressLint("ObsoleteSdkInt")
     private fun setSystemBarAppearance(isDark: Boolean) {
         WindowCompat.getInsetsController(window, window.decorView.rootView).apply {
@@ -1482,3 +1570,11 @@ val LocalSyncUtils = staticCompositionLocalOf<SyncUtils> { error("No SyncUtils p
 val LocalListenTogetherManager = staticCompositionLocalOf<com.metrolist.music.listentogether.ListenTogetherManager?> { null }
 val LocalChangelogState = staticCompositionLocalOf<MutableState<Boolean>> { error("No LocalChangelogState provided") }
 val LocalIsPlayerExpanded = compositionLocalOf { false }
+
+/**
+ * Removes this content from the accessibility tree while [hidden], e.g. the screen behind the
+ * fully expanded player. Callers pass BottomSheetState.isExpanded, a derived state, so the
+ * caller recomposes only when expansion completes or ends rather than on every animation frame.
+ */
+private fun Modifier.hiddenFromAccessibilityWhen(hidden: Boolean): Modifier =
+    if (hidden) clearAndSetSemantics { } else this

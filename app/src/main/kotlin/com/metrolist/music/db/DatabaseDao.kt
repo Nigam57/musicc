@@ -98,7 +98,7 @@ interface DatabaseDao {
         """
         SELECT songId FROM playlist_song_map
         WHERE playlistId = :playlistId
-        ORDER BY position
+        ORDER BY position, id
         """,
     )
     suspend fun playlistSongIds(playlistId: String): List<String>
@@ -262,7 +262,7 @@ interface DatabaseDao {
     suspend fun albumSongs(albumId: String, limit: Int, offset: Int): List<Song>
 
     @Transaction
-    @Query("SELECT * FROM playlist_song_map WHERE playlistId = :playlistId ORDER BY position")
+    @Query("SELECT * FROM playlist_song_map WHERE playlistId = :playlistId ORDER BY position, id")
     fun playlistSongs(playlistId: String): Flow<List<PlaylistSong>>
 
     @Transaction
@@ -1290,7 +1290,7 @@ interface DatabaseDao {
     }.map { it.reversed(descending) }
 
     @Transaction
-    @Query("SELECT * FROM playlist_song_map WHERE playlistId = :playlistId ORDER BY position")
+    @Query("SELECT * FROM playlist_song_map WHERE playlistId = :playlistId ORDER BY position, id")
     fun playlistSongsBlocking(playlistId: String): List<PlaylistSong>
 
     @Transaction
@@ -1497,7 +1497,7 @@ interface DatabaseDao {
     }.map { it.reversed(descending) }
 
     @Transaction
-    @Query("SELECT * FROM song WHERE title LIKE '%' || :query || '%' AND inLibrary IS NOT NULL LIMIT :previewSize")
+    @Query("SELECT * FROM song WHERE instr(lower(title), lower(:query)) > 0 AND inLibrary IS NOT NULL LIMIT :previewSize")
     fun searchSongs(
         query: String,
         previewSize: Int = Int.MAX_VALUE,
@@ -1508,23 +1508,23 @@ interface DatabaseDao {
         """
     SELECT * FROM song 
     WHERE (
-        title LIKE '%' || :query || '%' 
+        instr(lower(title), lower(:query)) > 0 
         OR EXISTS (
             SELECT 1 FROM song_artist_map 
             JOIN artist ON song_artist_map.artistId = artist.id 
             WHERE song_artist_map.songId = song.id 
-            AND artist.name LIKE '%' || :query || '%'
+            AND instr(lower(artist.name), lower(:query)) > 0
         ) 
         OR EXISTS (
             SELECT 1 FROM album 
             WHERE album.id = song.albumId 
-            AND album.title LIKE '%' || :query || '%'
+            AND instr(lower(album.title), lower(:query)) > 0
         )
         OR EXISTS (
             SELECT 1 FROM playlist_song_map 
             JOIN playlist ON playlist_song_map.playlistId = playlist.id 
             WHERE playlist_song_map.songId = song.id 
-            AND playlist.name LIKE '%' || :query || '%'
+            AND instr(lower(playlist.name), lower(:query)) > 0
         )
     )
     ORDER BY totalPlayTime DESC, id ASC
@@ -1539,7 +1539,7 @@ interface DatabaseDao {
     @Transaction
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
     @Query(
-        "SELECT *, (SELECT COUNT(1) FROM song_artist_map JOIN song ON song_artist_map.songId = song.id WHERE artistId = artist.id AND song.inLibrary IS NOT NULL) AS songCount FROM artist WHERE name LIKE '%' || :query || '%' AND songCount > 0 LIMIT :previewSize",
+        "SELECT *, (SELECT COUNT(1) FROM song_artist_map JOIN song ON song_artist_map.songId = song.id WHERE artistId = artist.id AND song.inLibrary IS NOT NULL) AS songCount FROM artist WHERE instr(lower(name), lower(:query)) > 0 AND songCount > 0 LIMIT :previewSize",
     )
     fun searchArtists(
         query: String,
@@ -1549,7 +1549,7 @@ interface DatabaseDao {
     @Transaction
     @SuppressWarnings(RoomWarnings.QUERY_MISMATCH)
     @Query(
-        "SELECT * FROM album WHERE title LIKE '%' || :query || '%' AND EXISTS(SELECT * FROM song WHERE song.albumId = album.id AND song.inLibrary IS NOT NULL) LIMIT :previewSize",
+        "SELECT * FROM album WHERE instr(lower(title), lower(:query)) > 0 AND EXISTS(SELECT * FROM song WHERE song.albumId = album.id AND song.inLibrary IS NOT NULL) LIMIT :previewSize",
     )
     fun searchAlbums(
         query: String,
@@ -1558,7 +1558,7 @@ interface DatabaseDao {
 
     @Transaction
     @Query(
-        "SELECT *, (SELECT COUNT(*) FROM playlist_song_map WHERE playlistId = playlist.id) AS songCount FROM playlist WHERE name LIKE '%' || :query || '%' LIMIT :previewSize",
+        "SELECT *, (SELECT COUNT(*) FROM playlist_song_map WHERE playlistId = playlist.id) AS songCount FROM playlist WHERE instr(lower(name), lower(:query)) > 0 LIMIT :previewSize",
     )
     fun searchPlaylists(
         query: String,
@@ -2110,11 +2110,22 @@ interface DatabaseDao {
     fun playlistSongMaps(songId: String): List<PlaylistSongMap>
 
     @Transaction
-    @Query("SELECT * FROM playlist_song_map WHERE playlistId = :playlistId AND position >= :from ORDER BY position")
+    @Query("SELECT * FROM playlist_song_map WHERE playlistId = :playlistId AND position >= :from ORDER BY position, id")
     fun playlistSongMaps(
         playlistId: String,
         from: Int,
     ): List<PlaylistSongMap>
+
+    /**
+     * Restored or synced playlists can hold repeated, negative or gapped positions. [move] addresses rows
+     * by position, so renumber to 0..n-1 (in display order) first or a whole tied group moves together.
+     */
+    @Transaction
+    fun normalizePlaylistPositions(playlistId: String) {
+        playlistSongMaps(playlistId, Int.MIN_VALUE).forEachIndexed { index, map ->
+            if (map.position != index) update(map.copy(position = index))
+        }
+    }
 
     @RawQuery
     fun raw(supportSQLiteQuery: SupportSQLiteQuery): Int

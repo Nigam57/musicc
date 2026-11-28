@@ -17,8 +17,12 @@ import com.metrolist.music.models.MediaMetadata
 import java.util.ArrayDeque
 
 fun Player.togglePlayPause() {
-    if (!playWhenReady && playbackState == Player.STATE_IDLE) {
+    if (playbackState == Player.STATE_IDLE) {
+        // An idle player is shown as stopped even when play is still requested after a failed
+        // load, so a tap means "play": prepare again and start rather than flipping to paused.
         prepare()
+        playWhenReady = true
+        return
     }
     playWhenReady = !playWhenReady
 }

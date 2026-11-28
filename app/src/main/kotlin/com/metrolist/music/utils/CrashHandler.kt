@@ -45,10 +45,13 @@ class CrashHandler private constructor(
             // Best-effort upload to the project's Issues tracker. Bounded by an internal
             // timeout so a slow network never delays the crash dialog.
             CrashReporter.reportFatal(throwable)
+            // Builds without an embedded token let the user file the issue themselves.
+            val issueUrl = CrashReporter.manualIssueUrl(throwable)
 
             // Launch crash activity
             val intent = Intent(applicationContext, CrashActivity::class.java).apply {
                 putExtra(EXTRA_CRASH_LOG, crashLog)
+                putExtra(EXTRA_ISSUE_URL, issueUrl)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
             applicationContext.startActivity(intent)
@@ -98,6 +101,7 @@ class CrashHandler private constructor(
 
     companion object {
         const val EXTRA_CRASH_LOG = "crash_log"
+        const val EXTRA_ISSUE_URL = "crash_issue_url"
 
         fun install(context: Context) {
             val handler = CrashHandler(context.applicationContext)

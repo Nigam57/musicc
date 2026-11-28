@@ -291,13 +291,24 @@ constructor(
         }
     }
 
+    // Tokens already requested, so a page that echoes its own token cannot paginate forever.
+    private val consumedContinuations = mutableSetOf<String>()
+    private var loadingContinuation: String? = null
+
     private fun loadMoreYouTube() {
         val filterValue = filter.value?.value ?: return
         viewModelScope.launch {
             val viewState = viewStateMap[filterValue] ?: return@launch
             val continuation = viewState.continuation ?: return@launch
+            if (continuation == loadingContinuation) return@launch
+            loadingContinuation = continuation
             val searchResult =
-                YouTube.searchContinuation(continuation).getOrNull() ?: return@launch
+                try {
+                    YouTube.searchContinuation(continuation).getOrNull()
+                } finally {
+                    loadingContinuation = null
+                } ?: return@launch
+            consumedContinuations += continuation
             val hideExplicit = context.dataStore.get(HideExplicitKey, false)
             val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
             val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
@@ -307,7 +318,7 @@ constructor(
                 .filterYoutubeShorts(hideYoutubeShorts)
             viewStateMap[filterValue] = ItemsPage(
                 (viewState.items + newItems).distinctBy { it.id },
-                searchResult.continuation
+                searchResult.continuation?.takeUnless { it in consumedContinuations }
             )
         }
     }

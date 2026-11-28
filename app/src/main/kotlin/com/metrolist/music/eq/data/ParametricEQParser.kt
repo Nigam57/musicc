@@ -46,7 +46,7 @@ object ParametricEQParser {
      * Parse ParametricEQ text content
      */
     fun parseText(content: String): ParametricEQ {
-        val lines = content.lines()
+        val lines = content.removePrefix("\uFEFF").lines()
         var preamp = 0.0
         val bands = mutableListOf<ParametricEQBand>()
         val metadata = mutableMapOf<String, String>()

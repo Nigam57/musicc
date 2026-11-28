@@ -66,7 +66,7 @@ object PlaylistExporter {
                         val song = playlistSong.song.song
                         val artists = playlistSong.song.artists
                         append("#EXTINF:${song.duration},")
-                        append("${artists.joinToString(" - ") { it.name }} - ${song.title}")
+                        append(m3uLabel(artists.map { it.name }, song.title))
                         append("\n")
                         // For M3U, we would typically include a URL, but since we don't have direct URLs,
                         // we'll use a placeholder that indicates this is a YouTube Music track
@@ -131,7 +131,7 @@ fun exportYouTubePlaylistAsM3U(
                 // Add each song as M3U entry
                 songs.forEach { songItem ->
                     append("#EXTINF:${songItem.duration},")
-                    append("${songItem.artists.joinToString(" - ") { it.name }} - ${songItem.title}")
+                    append(m3uLabel(songItem.artists.map { it.name }, songItem.title))
                     append("\n")
                     // For M3U, we would typically include a URL, but since we don't have direct URLs,
                     // we'll use a placeholder that indicates this is a YouTube Music track
@@ -147,6 +147,21 @@ fun exportYouTubePlaylistAsM3U(
     } catch (e: IOException) {
         Result.failure(e)
     }
+
+private val m3uLineBreaks = Regex("[\r\n]+")
+
+/**
+ * Builds the display label of an #EXTINF line. Artists are joined with "; " (the separator the importer
+ * splits on) so multi-artist tracks round-trip, and line breaks are removed so a title cannot corrupt the file.
+ */
+private fun m3uLabel(
+    artistNames: List<String>,
+    title: String,
+): String {
+    val artists = artistNames.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("; ")
+    val label = if (artists.isEmpty()) title else "$artists - $title"
+    return label.replace(m3uLineBreaks, " ").trim()
+}
 
 private fun createExportFile(
     context: Context,

@@ -155,9 +155,17 @@ object DiscordRpcManager {
 
     private val appId: String = BuildConfigProvider.appId
 
-    private val auth: DiscordAuth = DiscordAuth()
+    // Both build HTTP clients; created on first use so merely touching this object (e.g. from
+    // MusicService.onCreate) stays cheap on the main thread.
+    private val auth: DiscordAuth by lazy { DiscordAuth() }
 
-    private var gateway: DiscordGateway = createGateway(scope)
+    @Volatile
+    private var gatewayInstance: DiscordGateway? = null
+
+    private val gateway: DiscordGateway
+        get() = gatewayInstance ?: synchronized(this) {
+            gatewayInstance ?: createGateway(scope).also { gatewayInstance = it }
+        }
 
     private fun createGateway(scope: CoroutineScope): DiscordGateway =
         DiscordGateway(
@@ -173,7 +181,6 @@ object DiscordRpcManager {
     }
 
     fun init(context: Context) {
-        DiscordTokenStore.init(context.applicationContext)
         if (initialized && scope.isActive) {
             Timber.tag(TAG).i("init: already initialized and active, skipping")
             return
@@ -181,14 +188,17 @@ object DiscordRpcManager {
         if (!scope.isActive) {
             Timber.tag(TAG).i("init: recreating scope after previous destroy")
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            gateway = createGateway(scope)
+            gatewayInstance = createGateway(scope)
         }
         initialized = true
         _connectionStatus.value = Status.Disconnected
         startEventCollection()
         Timber.tag(TAG).i("init: token store initialized, scheduling auto-rehydrate")
 
+        val appContext = context.applicationContext
         scope.launch {
+            // Keystore key setup and SharedPreferences load happen here, off the caller's thread.
+            DiscordTokenStore.init(appContext)
             val saved = DiscordTokenStore.retrieveSuspend()
             if (!saved.isNullOrEmpty()) {
                 Timber.tag(TAG).i("init: found persisted token, reconnecting")
@@ -230,6 +240,7 @@ object DiscordRpcManager {
 
         scope.launch {
             try {
+                DiscordTokenStore.init(activity.applicationContext)
                 val result = auth.authorize(activity)
                 DiscordTokenStore.storeFull(
                     result.accessToken,

@@ -46,9 +46,6 @@ jobs:
           cache-encryption-key: ${{ secrets.GRADLE_CACHE_KEY }}
           cache-cleanup: on-success
 
-      - name: Setup and Generate Protobuf
-        uses: ./.github/actions/setup-protobuf
-
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
@@ -61,10 +58,9 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
-          # Without these the in-app crash/ANR reporter silently disables itself
-          # (CrashReporter.isEnabledSafe), so tester builds report nothing.
-          CRASH_REPORT_TOKEN: ${{ secrets.CRASH_REPORT_TOKEN }}
-          CRASH_REPORT_REPO: ${{ vars.CRASH_REPORT_REPO || 'Nigam57/Neuma' }}
+          # Release APKs never embed a crash-report token (it could be extracted);
+          # the repo is only used to pre-fill the manual "new issue" link.
+          CRASH_REPORT_REPO: ${{ vars.CRASH_REPORT_REPO || 'Nigam57/musicc' }}
 
       - name: Sign APK
         uses: ilharp/sign-android-release@v2.0.0
@@ -122,29 +118,34 @@ jobs:
           cache-encryption-key: ${{ secrets.GRADLE_CACHE_KEY }}
           cache-cleanup: on-success
 
-      - name: Setup and Generate Protobuf
-        uses: ./.github/actions/setup-protobuf
-
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Restore Persistent Keystore
+        env:
+          DEBUG_KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
+        # Without the secret, generate the standard debug key Gradle falls back to (the build
+        # file pins its path, so AGP will not create it). Such nightlies cannot update each other.
         run: |
-          echo "${{ secrets.DEBUG_KEYSTORE }}" | base64 -d > ./app/persistent-debug.keystore
+          if [ -n "$DEBUG_KEYSTORE" ]; then
+            echo "$DEBUG_KEYSTORE" | base64 -d > ./app/persistent-debug.keystore
+          elif [ ! -f "$HOME/.android/debug.keystore" ]; then
+            mkdir -p "$HOME/.android"
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
 
       - name: Build Debug APK and Run Lint
         run: ./gradlew --console=plain assemble${{ matrix.variantName }}Debug :app:lint${{ matrix.variantName }}Debug --warning-mode summary
         env:
-          METROLIST_APPLICATION_ID: com.neuma.app
+          METROLIST_APPLICATION_ID: com.neuma.app.nightly
           METROLIST_APP_NAME: Neuma Nightly
           PULL_REQUEST: "false"
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
-          # Without these the in-app crash/ANR reporter silently disables itself
-          # (CrashReporter.isEnabledSafe), so tester builds report nothing.
-          CRASH_REPORT_TOKEN: ${{ secrets.CRASH_REPORT_TOKEN }}
-          CRASH_REPORT_REPO: ${{ vars.CRASH_REPORT_REPO || 'Nigam57/Neuma' }}
+          # No crash-report token: these debug APKs are uploaded as public artifacts, so a token in
+          # them could be extracted. Crash reports go through the in-app "Report on GitHub" link.
+          CRASH_REPORT_REPO: ${{ vars.CRASH_REPORT_REPO || 'Nigam57/musicc' }}
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v6

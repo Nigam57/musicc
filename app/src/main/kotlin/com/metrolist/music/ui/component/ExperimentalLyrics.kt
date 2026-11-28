@@ -334,6 +334,13 @@ fun ExperimentalLyrics(
     var lastMainMaxSeen by remember(lyrics, lines) { mutableIntStateOf(-1) }
     var smoothPositionForSync by remember { mutableLongStateOf(0L) }
 
+    // The position changes every frame, so it is exposed to the list only through providers that
+    // are read by the individual items that need it instead of by the whole lyrics layout.
+    val currentPositionProvider = remember { { currentPositionState } }
+    val effectivePositionProvider = remember {
+        { currentPositionState + (currentSong?.song?.lyricsOffset ?: 0).toLong() }
+    }
+
     LaunchedEffect(lyrics, lines) {
         if (lyrics.isNullOrEmpty() || lines.isEmpty()) {
             activeLineIndices = emptySet()
@@ -508,7 +515,9 @@ fun ExperimentalLyrics(
         // Use a more permissive fallback for constraints to prevent "locks" if items are not measured yet
         val constraintLineHeightPx = with(density) { 120.dp.toPx() }
 
-        val positions = remember(itemHeights.toMap(), activeListIndex, mergedLyricsList) {
+        val itemHeightsSnapshot by remember(itemHeights) { derivedStateOf { itemHeights.toMap() } }
+
+        val positions = remember(itemHeightsSnapshot, activeListIndex, mergedLyricsList) {
             val map = mutableMapOf<Int, Float>()
             if (activeListIndex == -1 || mergedLyricsList.isEmpty()) return@remember map
             
@@ -533,7 +542,7 @@ fun ExperimentalLyrics(
             map
         }
 
-        val minOffset = remember(itemHeights.toMap(), mergedLyricsList, activeListIndex, anchorY) {
+        val minOffset = remember(itemHeightsSnapshot, mergedLyricsList, activeListIndex, anchorY) {
             if (mergedLyricsList.isEmpty() || activeListIndex == -1) return@remember 0f
             val totalBelow = (activeListIndex until mergedLyricsList.size - 1).sumOf { i ->
                 val currentItem = mergedLyricsList[i]
@@ -547,7 +556,7 @@ fun ExperimentalLyrics(
             with(density) { 100.dp.toPx() } - anchorY - totalBelow - lastHeight
         }
 
-        val maxOffset = remember(itemHeights.toMap(), mergedLyricsList, activeListIndex, maxHeightPx, anchorY) {
+        val maxOffset = remember(itemHeightsSnapshot, mergedLyricsList, activeListIndex, maxHeightPx, anchorY) {
             if (mergedLyricsList.isEmpty() || activeListIndex == -1) return@remember 0f
             val totalAbove = (0 until activeListIndex).sumOf { i ->
                 val item = mergedLyricsList[i]
@@ -704,9 +713,6 @@ fun ExperimentalLyrics(
                         }
                     }
             ) {
-                val lyricsOffsetVal = (currentSong?.song?.lyricsOffset ?: 0).toLong()
-                val currentEffectivePosition = currentPositionState + lyricsOffsetVal
-                
                 if (isLyricsProviderShown) {
                     val targetProviderBase = anchorY + (positions[0] ?: 0f) - with(density) { 32.dp.toPx() }
                     val animatedProviderBase by animateFloatAsState(
@@ -749,23 +755,33 @@ fun ExperimentalLyrics(
                         ) {
                             when (listItem) {
                                 is LyricsListItem.Indicator -> {
-                                    val visible =
-                                        isAutoScrollEnabled &&
-                                            currentEffectivePosition >= listItem.gapStartMs &&
-                                            currentEffectivePosition <= listItem.gapEndMs - 650L
-                                    IntervalIndicator(listItem.gapStartMs, listItem.gapEndMs - 650L, currentEffectivePosition, visible, expressiveAccent,
-                                        Modifier.fillMaxWidth().onSizeChanged { itemHeights[listIndex] = it.height }.padding(horizontal = 24.dp).wrapContentWidth(Alignment.CenterHorizontally))
+                                    LyricsGapIndicator(
+                                        gapStartMs = listItem.gapStartMs,
+                                        gapEndMs = listItem.gapEndMs,
+                                        positionProvider = effectivePositionProvider,
+                                        isAutoScrollEnabled = isAutoScrollEnabled,
+                                        color = expressiveAccent,
+                                        modifier = Modifier.fillMaxWidth().onSizeChanged { itemHeights[listIndex] = it.height }.padding(horizontal = 24.dp).wrapContentWidth(Alignment.CenterHorizontally),
+                                    )
                                 }
                                 is LyricsListItem.Line -> {
                                     val index = listItem.index
                                     val item = listItem.entry
                                     val isActiveLine = activeLineIndices.contains(index)
-                                    val pairedMainLineIndex = if (item.isBackground) (index - 1 downTo 0).firstOrNull { lines.getOrNull(it)?.isBackground == false } ?: -1 else -1
+                                    val pairedMainLineIndex = remember(lines, index, item.isBackground) {
+                                        if (item.isBackground) (index - 1 downTo 0).firstOrNull { lines.getOrNull(it)?.isBackground == false } ?: -1 else -1
+                                    }
                                     
-                                    val isInGapWithMain = if (item.isBackground && pairedMainLineIndex != -1) {
-                                        val pairedMainLine = lines[pairedMainLineIndex]
-                                        currentEffectivePosition >= pairedMainLine.time && currentEffectivePosition <= item.time
-                                    } else false
+                                    // Derived so the per-frame position only recomposes this line when the flag flips.
+                                    val isInGapWithMain by remember(lines, item, pairedMainLineIndex) {
+                                        derivedStateOf {
+                                            if (item.isBackground && pairedMainLineIndex != -1) {
+                                                val pairedMainLine = lines[pairedMainLineIndex]
+                                                val position = effectivePositionProvider()
+                                                position >= pairedMainLine.time && position <= item.time
+                                            } else false
+                                        }
+                                    }
                                     
                                     val bgVisible = item.isBackground && (activeLineIndices.contains(pairedMainLineIndex) || activeLineIndices.contains(index) || isInGapWithMain)
                                     
@@ -773,7 +789,7 @@ fun ExperimentalLyrics(
                                         index = index, item = item, isSynced = isSynced,
                                         isActiveLine = isActiveLine,
                                         bgVisible = bgVisible, isSelected = selectedIndices.contains(index),
-                                        isSelectionModeActive = isSelectionModeActive, currentPositionState = currentPositionState,
+                                        isSelectionModeActive = isSelectionModeActive, currentPositionProvider = currentPositionProvider,
                                         lyricsOffset = (currentSong?.song?.lyricsOffset ?: 0).toLong(),
                                         playerConnection = playerConnection, lyricsTextSize = 36f, lyricsLineSpacing = 1.3f,
                                         expressiveAccent = expressiveAccent, lyricsTextPosition = lyricsTextPosition,
@@ -894,4 +910,21 @@ fun ExperimentalLyrics(
             }
         )
     }
+}
+
+@Composable
+private fun LyricsGapIndicator(
+    gapStartMs: Long,
+    gapEndMs: Long,
+    positionProvider: () -> Long,
+    isAutoScrollEnabled: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val position = positionProvider()
+    val visible =
+        isAutoScrollEnabled &&
+            position >= gapStartMs &&
+            position <= gapEndMs - 650L
+    IntervalIndicator(gapStartMs, gapEndMs - 650L, position, visible, color, modifier)
 }

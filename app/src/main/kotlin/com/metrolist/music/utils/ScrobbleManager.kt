@@ -7,8 +7,11 @@ package com.metrolist.music.utils
 
 import androidx.media3.common.C
 import com.metrolist.lastfm.LastFM
+import com.metrolist.listenbrainz.ListenBrainz
+import com.metrolist.listenbrainz.ListenBrainzConfig
 import com.metrolist.music.models.MediaMetadata
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -21,6 +24,7 @@ class ScrobbleManager(
     var scrobbleDelayPercent: Float = LastFM.DEFAULT_SCROBBLE_DELAY_PERCENT,
     var scrobbleDelaySeconds: Int = LastFM.DEFAULT_SCROBBLE_DELAY_SECONDS,
     private val client: LastFmScrobbleClient = LastFmScrobbleClient.Default,
+    private val listenBrainzClient: ListenBrainzScrobbleClient = ListenBrainzScrobbleClient.Default,
 ) {
     private var scrobbleJob: Job? = null
     private var scrobbleRemainingMillis: Long = 0L
@@ -31,6 +35,9 @@ class ScrobbleManager(
     private var currentSongDuration = 0
     private var currentSongScrobbled = false
     var useNowPlaying = true
+    var lastFmEnabled = true
+    var listenBrainzEnabled = false
+    var listenBrainzNowPlaying = true
 
     fun destroy() {
         scrobbleJob?.cancel()
@@ -47,8 +54,11 @@ class ScrobbleManager(
         currentSongDuration = durationSeconds
         currentSongScrobbled = false
         startScrobbleTimer(metadata, durationSeconds, startedAt)
-        if (useNowPlaying) {
+        if (lastFmEnabled && useNowPlaying) {
             updateNowPlaying(metadata, durationSeconds)
+        }
+        if (listenBrainzEnabled && listenBrainzNowPlaying) {
+            updateListenBrainzNowPlaying(metadata, durationSeconds)
         }
     }
 
@@ -156,6 +166,8 @@ class ScrobbleManager(
         startedAt: Long,
         duration: Int,
     ) {
+        if (listenBrainzEnabled) scrobbleListenBrainz(metadata, startedAt, duration)
+        if (!lastFmEnabled) return
         scope.launch {
             val artist = metadata.artists.joinToString { it.name }
             client.scrobble(
@@ -211,6 +223,35 @@ class ScrobbleManager(
                 } else {
                     Timber.w(e, "Last.fm: updateNowPlaying failed for \"${metadata.title}\"")
                 }
+            }
+        }
+    }
+
+    private fun scrobbleListenBrainz(metadata: MediaMetadata, startedAt: Long, duration: Int) {
+        scope.launch {
+            listenBrainzClient.scrobble(
+                artist = metadata.artists.joinToString { it.name },
+                track = metadata.title,
+                timestamp = startedAt,
+                album = metadata.album?.title,
+                duration = duration.takeIf { it > 0 },
+            ).onFailure { e ->
+                if (e is CancellationException) throw e
+                Timber.w("ListenBrainz: scrobble failed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    private fun updateListenBrainzNowPlaying(metadata: MediaMetadata, duration: Int) {
+        scope.launch {
+            listenBrainzClient.updateNowPlaying(
+                artist = metadata.artists.joinToString { it.name },
+                track = metadata.title,
+                album = metadata.album?.title,
+                duration = duration.takeIf { it > 0 },
+            ).onFailure { e ->
+                if (e is CancellationException) throw e
+                Timber.w("ListenBrainz: updateNowPlaying failed: ${e.javaClass.simpleName}")
             }
         }
     }
@@ -275,6 +316,57 @@ interface LastFmScrobbleClient {
                 duration = duration,
                 timestamp = timestamp,
                 album = album,
+            )
+    }
+}
+
+interface ListenBrainzScrobbleClient {
+    suspend fun updateNowPlaying(
+        artist: String,
+        track: String,
+        album: String? = null,
+        duration: Int? = null,
+    ): Result<Unit>
+
+    suspend fun scrobble(
+        artist: String,
+        track: String,
+        timestamp: Long,
+        album: String? = null,
+        duration: Int? = null,
+    ): Result<Unit>
+
+    object Default : ListenBrainzScrobbleClient {
+        override suspend fun updateNowPlaying(
+            artist: String,
+            track: String,
+            album: String?,
+            duration: Int?,
+        ): Result<Unit> =
+            ListenBrainz.updateNowPlaying(
+                token = ListenBrainzConfig.token,
+                baseUrl = ListenBrainzConfig.baseUrl(),
+                artist = artist,
+                track = track,
+                album = album,
+                duration = duration,
+            )
+
+        override suspend fun scrobble(
+            artist: String,
+            track: String,
+            timestamp: Long,
+            album: String?,
+            duration: Int?,
+        ): Result<Unit> =
+            ListenBrainz.scrobble(
+                token = ListenBrainzConfig.token,
+                baseUrl = ListenBrainzConfig.baseUrl(),
+                artist = artist,
+                track = track,
+                timestamp = timestamp,
+                album = album,
+                duration = duration,
             )
     }
 }

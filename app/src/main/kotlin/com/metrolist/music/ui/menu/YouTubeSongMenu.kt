@@ -85,6 +85,7 @@ import com.metrolist.music.ui.utils.resize
 import com.metrolist.music.utils.ArtistNameAliases
 import com.metrolist.music.utils.joinByBullet
 import com.metrolist.music.utils.makeTimeString
+import com.metrolist.music.utils.songShareUrl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -355,7 +356,7 @@ fun YouTubeSongMenu(
                             val intent = Intent().apply {
                                 action = Intent.ACTION_SEND
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, song.shareLink)
+                                putExtra(Intent.EXTRA_TEXT, context.songShareUrl(song.id, song.isEpisode))
                             }
                             context.startActivity(Intent.createChooser(intent, null))
                             onDismiss()

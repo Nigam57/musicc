@@ -596,6 +596,7 @@ object SpotifyProfileCache {
      */
     suspend fun clearAllPersisted(context: Context) {
         invalidate()
+        com.metrolist.music.utils.LikedSyncStore.clear(context, com.metrolist.music.utils.LikedSyncService.SPOTIFY)
         try {
             context.dataStore.edit { prefs ->
                 prefs.remove(CACHE_KEY_TRACKS)

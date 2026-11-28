@@ -12,6 +12,7 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.ClientRequestException
+import io.ktor.client.plugins.ServerResponseException
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -77,6 +78,11 @@ object Paxsenix {
         get() = client ?: throw IllegalStateException("Paxsenix.init() must be called before using Paxsenix")
 
     private const val APPLE_MUSIC_API_BASE = "https://amp-api.music.apple.com/v1/catalog/us"
+
+    // A server error from the lyrics backend means it is down rather than missing one track.
+    // Without this every song retried up to ten tracks against it, delaying lyrics from the
+    // providers that follow by around eight seconds.
+    private val lyricsBackendCooldown = BackendCooldown(durationMs = 5 * 60 * 1000L)
 
     private val appleJson = Json { ignoreUnknownKeys = true }
     @Volatile
@@ -191,6 +197,9 @@ object Paxsenix {
         val cleanedArtist = cleanArtist(artist)
         
         Timber.d("getLyrics called: title='$title', artist='$artist', duration=$duration, album=$album")
+        if (lyricsBackendCooldown.isActive()) {
+            throw IllegalStateException("Paxsenix lyrics backend recently failed; skipping")
+        }
         Timber.d("Cleaned: title='$cleanedTitle', artist='$cleanedArtist'")
         
         // Try multiple search queries for better matching
@@ -225,7 +234,7 @@ object Paxsenix {
 
         for ((result, score) in allResults.take(10)) {
             Timber.d("Trying: ${result.displayName} (ID: ${result.id}, dur: ${result.duration}, score: $score)")
-            val lrc = fetchLyricsForTrack(result.id).getOrNull() ?: continue
+            val lrc = fetchLyricsOrPauseBackend(result.id) ?: if (lyricsBackendCooldown.isActive()) break else continue
             if (lrc.isEmpty()) continue
             
             val quality = getQuality(lrc)
@@ -327,6 +336,16 @@ object Paxsenix {
         }.sortedByDescending { it.second }.filter { it.second > 0 }.take(10)
     }
 
+    /** Lyrics for one track, or null. A server error pauses the backend (see [lyricsBackendCooldown]). */
+    private suspend fun fetchLyricsOrPauseBackend(id: String): String? {
+        val result = fetchLyricsForTrack(id)
+        if (result.exceptionOrNull() is ServerResponseException) {
+            Timber.w("Paxsenix lyrics backend returned a server error; pausing it")
+            lyricsBackendCooldown.trip()
+        }
+        return result.getOrNull()
+    }
+
     private suspend fun fetchLyricsForTrack(id: String): Result<String> = runCatching {
         Timber.d("Fetching lyrics for track ID: $id")
         
@@ -419,6 +438,7 @@ object Paxsenix {
         album: String? = null,
         callback: (String) -> Unit,
     ) {
+        if (lyricsBackendCooldown.isActive()) return
         val cleanedTitle = cleanTitle(title)
         val cleanedArtist = cleanArtist(artist)
 
@@ -445,7 +465,7 @@ object Paxsenix {
 
         for ((result, _) in scoredResults.take(5)) {
             Timber.d("Trying lyrics for: ${result.displayName}")
-            val lrc = fetchLyricsForTrack(result.id).getOrNull() ?: continue
+            val lrc = fetchLyricsOrPauseBackend(result.id) ?: if (lyricsBackendCooldown.isActive()) break else continue
             if (lrc.isNotEmpty()) {
                 val quality = getQuality(lrc)
                 collectedLyrics.add(lrc to quality)

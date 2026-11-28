@@ -330,7 +330,7 @@ fun AboutScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         androidx.compose.foundation.Image(
-                            painter = painterResource(R.drawable.small_icon),
+                            painter = painterResource(R.drawable.neuma_logo),
                             contentDescription = stringResource(R.string.metrolist),
                             colorFilter = ColorFilter.tint(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,

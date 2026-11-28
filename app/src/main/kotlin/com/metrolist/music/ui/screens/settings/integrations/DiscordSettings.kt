@@ -71,6 +71,7 @@ import androidx.core.net.toUri
 import androidx.media3.common.Player.STATE_READY
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
+import com.metrolist.music.discord.DiscordDefaults
 import com.metrolist.music.LocalPlayerAwareWindowInsets
 import com.metrolist.music.LocalPlayerConnection
 import com.metrolist.music.R
@@ -768,7 +769,7 @@ fun DiscordSettings(
                             Material3SettingsItem(
                                 title = { Text(stringResource(R.string.discord_button_2)) },
                                 description = {
-                                    Text(button2Text.ifEmpty { "Visit Meld" })
+                                    Text(button2Text.ifEmpty { DiscordDefaults.BUTTON2_LABEL })
                                 },
                                 trailingContent = {
                                     Switch(
@@ -1040,11 +1041,11 @@ fun RichPresence(
                 val resolvedButton2 =
                     if (song != null) {
                         DiscordRPC.resolveVariables(
-                            button2Text.ifEmpty { "Visit Meld" },
+                            button2Text.ifEmpty { DiscordDefaults.BUTTON2_LABEL },
                             song,
                         )
                     } else {
-                        button2Text.ifEmpty { "Visit Meld" }
+                        button2Text.ifEmpty { DiscordDefaults.BUTTON2_LABEL }
                     }
                 val resolvedButton2Url =
                     if (song != null) {

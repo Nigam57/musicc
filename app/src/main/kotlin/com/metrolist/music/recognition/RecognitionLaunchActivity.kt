@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.core.content.ContextCompat
 import com.metrolist.music.MainActivity
+import com.metrolist.music.utils.InternalIntents
 
 class RecognitionLaunchActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,7 +42,8 @@ class RecognitionLaunchActivity : Activity() {
                 putExtra(MainActivity.EXTRA_AUTO_START_RECOGNITION, true)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
-        startActivity(intent)
+        // MainActivity only honours auto-start for intents marked by this app.
+        startActivity(InternalIntents.mark(this, intent))
     }
 
     private fun startRecognitionService() {
