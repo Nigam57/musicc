@@ -124,11 +124,14 @@ jobs:
       - name: Restore Persistent Keystore
         env:
           DEBUG_KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
-        # Without the secret, skip it: an empty file breaks signing, and Gradle falls back to
-        # the default debug key when no persistent keystore exists.
+        # Without the secret, generate the standard debug key Gradle falls back to (the build
+        # file pins its path, so AGP will not create it). Such nightlies cannot update each other.
         run: |
           if [ -n "$DEBUG_KEYSTORE" ]; then
             echo "$DEBUG_KEYSTORE" | base64 -d > ./app/persistent-debug.keystore
+          elif [ ! -f "$HOME/.android/debug.keystore" ]; then
+            mkdir -p "$HOME/.android"
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
       - name: Build Debug APK and Run Lint
