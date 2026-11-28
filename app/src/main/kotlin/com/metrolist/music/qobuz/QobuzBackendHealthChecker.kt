@@ -5,12 +5,12 @@
  */
 package com.metrolist.music.qobuz
 
+import com.metrolist.innertube.utils.SharedOkHttp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
@@ -72,7 +72,7 @@ object QobuzBackendHealthChecker {
             ),
         )
 
-    private val client = OkHttpClient.Builder()
+    private val client = SharedOkHttp.base.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .callTimeout(10, TimeUnit.SECONDS)

@@ -41,7 +41,9 @@ fun MetrolistTheme(
     // Select the appropriate color scheme generation method
     val baseColorScheme = if (useSystemDynamicColor) {
         // Use standard Material 3 dynamic color functions for system wallpaper colors
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        remember(context, darkTheme) {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
     } else {
         // Use materialKolor only when a specific seed color is provided
         rememberDynamicColorScheme(

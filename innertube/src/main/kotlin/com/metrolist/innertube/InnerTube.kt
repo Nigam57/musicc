@@ -1,5 +1,6 @@
 package com.metrolist.innertube
 
+import com.metrolist.innertube.utils.SharedOkHttp
 import com.metrolist.innertube.models.MediaInfo
 import com.metrolist.innertube.models.ReturnYouTubeDislikeResponse
 import com.metrolist.innertube.models.YouTubeClient
@@ -156,8 +157,10 @@ class InnerTube {
             }
 
             engine {
+                // Shares the base connection pool and TLS state; the dispatcher stays private because
+                // closing this client (proxy change) shuts down its dispatcher executor.
+                preconfigured = SharedOkHttp.base.newBuilder().dispatcher(okhttp3.Dispatcher()).build()
                 config {
-                    connectionPool(okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES))
                     connectTimeout(30, TimeUnit.SECONDS)
                     readTimeout(60, TimeUnit.SECONDS)
                     writeTimeout(60, TimeUnit.SECONDS)

@@ -31,7 +31,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -123,7 +126,7 @@ internal fun LyricsLine(
     bgVisible: Boolean,
     isSelected: Boolean,
     isSelectionModeActive: Boolean,
-    currentPositionState: Long,
+    currentPositionProvider: () -> Long,
     lyricsOffset: Long,
     playerConnection: PlayerConnection,
     lyricsTextSize: Float,
@@ -258,7 +261,7 @@ internal fun LyricsLine(
                         mainText = mainText,
                         words = effectiveWords,
                         isActiveLine = isActiveLine,
-                        currentPositionState = currentPositionState,
+                        currentPositionProvider = currentPositionProvider,
                         lyricsOffset = lyricsOffset,
                         playerConnection = playerConnection,
                         lyricStyle = lyricStyle,
@@ -322,7 +325,7 @@ private fun WordLevelLyrics(
     mainText: String,
     words: List<WordTimestamp>,
     isActiveLine: Boolean,
-    currentPositionState: Long,
+    currentPositionProvider: () -> Long,
     lyricsOffset: Long,
     playerConnection: PlayerConnection,
     lyricStyle: TextStyle,
@@ -340,7 +343,12 @@ private fun WordLevelLyrics(
         }
     }
     
-    var smoothPosition by remember { mutableLongStateOf(currentPositionState + lyricsOffset) }
+    // The position is read through a provider so the per-frame position ticks do not recompose
+    // every lyric line; it is only observed by the effect below while the line is inactive.
+    var smoothPosition by remember {
+        mutableLongStateOf(Snapshot.withoutReadObservation { currentPositionProvider() } + lyricsOffset)
+    }
+    val currentLyricsOffset by rememberUpdatedState(lyricsOffset)
     
     LaunchedEffect(isActiveLine) {
         if (isActiveLine) {
@@ -361,9 +369,11 @@ private fun WordLevelLyrics(
         }
     }
     
-    LaunchedEffect(isActiveLine, currentPositionState) {
+    LaunchedEffect(isActiveLine) {
         if (!isActiveLine) {
-            smoothPosition = currentPositionState + lyricsOffset
+            snapshotFlow { currentPositionProvider() }.collect { position ->
+                smoothPosition = position + currentLyricsOffset
+            }
         }
     }
 

@@ -3,6 +3,7 @@ package com.metrolist.music.utils
 import com.metrolist.music.models.MediaMetadata
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -17,7 +18,7 @@ class ScrobbleManagerListenBrainzTest {
         manager.lastFmEnabled = false
 
         manager.onSongStart(metadata(), duration = 10_000L)
-        delay(300)
+        awaitUntil { listenBrainz.events.any { it.startsWith("scrobble") } }
 
         assertEquals(listOf("nowPlaying:Song"), listenBrainz.events.filter { it.startsWith("now") })
         assertEquals(listOf("scrobble:Song"), listenBrainz.events.filter { it.startsWith("scrobble") })
@@ -31,7 +32,7 @@ class ScrobbleManagerListenBrainzTest {
         val manager = newManager(this, lastFm, listenBrainz)
 
         manager.onSongStart(metadata(), duration = 10_000L)
-        delay(300)
+        awaitUntil { lastFm.calls >= 2 }
 
         assertEquals(emptyList<String>(), listenBrainz.events)
         assertEquals(2, lastFm.calls)
@@ -45,9 +46,16 @@ class ScrobbleManagerListenBrainzTest {
         manager.listenBrainzNowPlaying = false
 
         manager.onSongStart(metadata(), duration = 10_000L)
-        delay(300)
+        awaitUntil { listenBrainz.events.isNotEmpty() }
 
         assertEquals(listOf("scrobble:Song"), listenBrainz.events)
+    }
+
+    /** Waits for the scrobble timer instead of sleeping a fixed time, which flaked under load. */
+    private suspend fun awaitUntil(condition: () -> Boolean) {
+        withTimeout(5_000) {
+            while (!condition()) delay(10)
+        }
     }
 
     private fun newManager(

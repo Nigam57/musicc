@@ -87,6 +87,7 @@ import com.metrolist.music.ui.component.SpotifyFolderGridItem
 import com.metrolist.music.ui.component.SpotifyFolderListItem
 import com.metrolist.music.extensions.matchesNormalizedQuery
 import com.metrolist.music.extensions.normalizeForSearch
+import com.metrolist.music.utils.EntrySyncThrottle
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
 import com.metrolist.music.viewmodels.LibraryPlaylistsViewModel
@@ -325,7 +326,7 @@ fun LibraryPlaylistsScreen(
     val (ytmSync) = rememberPreference(YtmSyncKey, true)
 
     LaunchedEffect(Unit) {
-        if (ytmSync) {
+        if (ytmSync && EntrySyncThrottle.tryAcquire("playlists")) {
             withContext(Dispatchers.IO) {
                 viewModel.sync()
             }

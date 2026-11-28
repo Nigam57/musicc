@@ -116,6 +116,9 @@ internal fun buildSpeedDialItems(
         .take(SPEED_DIAL_SIZE)
 }
 
+/** Home data older than this is reloaded when the Home screen is entered. */
+private const val HOME_STALE_AFTER_MS = 15 * 60 * 1000L
+
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     @ApplicationContext val context: Context,
@@ -127,6 +130,9 @@ class HomeViewModel @Inject constructor(
     val isRefreshing = MutableStateFlow(false)
     val isLoading = MutableStateFlow(false)
     val isRandomizing = MutableStateFlow(false)
+
+    // Monotonic time of the last (re)load start; the initial load begins at construction.
+    private var lastLoadStartedAtMs = android.os.SystemClock.elapsedRealtime()
 
     private val quickPicksEnum = context.dataStore.data.map {
         it[QuickPicksKey].toEnum(QuickPicks.QUICK_PICKS)
@@ -912,9 +918,16 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /** Refreshes only when the Home data is older than [HOME_STALE_AFTER_MS]; used on screen entry. */
+    fun refreshIfStale() {
+        val age = android.os.SystemClock.elapsedRealtime() - lastLoadStartedAtMs
+        if (age >= HOME_STALE_AFTER_MS) refresh()
+    }
+
     fun refresh() {
         if (isRefreshing.value) return
         isRefreshing.value = true
+        lastLoadStartedAtMs = android.os.SystemClock.elapsedRealtime()
         speedDialShuffleSeed.value = Random.nextLong()
         viewModelScope.launch(Dispatchers.IO) {
             // If a chip is selected, reload the chip's content instead of the default home

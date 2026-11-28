@@ -73,6 +73,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableLongState
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
@@ -392,7 +395,9 @@ fun BottomSheetPlayer(
     var position by positionState
     var duration by durationState
 
-    val effectivePosition by remember {
+    // Kept as State objects so position reads can be scoped to the slider/time composables
+    // instead of recomposing the whole controls layout every position tick.
+    val effectivePositionState = remember {
         derivedStateOf {
             if (isCasting) {
                 castPosition
@@ -401,10 +406,12 @@ fun BottomSheetPlayer(
             }
         }
     }
+    val effectivePosition by effectivePositionState
 
-    var sliderPosition by remember {
+    val sliderPositionState = remember {
         mutableStateOf<Long?>(null)
     }
+    var sliderPosition by sliderPositionState
 
     // How far the song can play without the network: the player buffer or the cached share
     // of the stream, whichever reaches further. Polled slowly since it only moves with downloads.
@@ -901,8 +908,6 @@ fun BottomSheetPlayer(
             }
         }
 
-    val backgroundAlpha = state.progress.coerceIn(0f, 1f)
-
     BottomSheet(
         state = state,
         modifier = modifier,
@@ -923,7 +928,7 @@ fun BottomSheetPlayer(
                             label = "blurBackground",
                         ) { thumbnailUrl ->
                             if (thumbnailUrl != null) {
-                                Box(modifier = Modifier.alpha(backgroundAlpha)) {
+                                Box(modifier = Modifier.graphicsLayer { alpha = state.progress.coerceIn(0f, 1f); clip = true }) {
                                     AsyncImage(
                                         model =
                                             ImageRequest
@@ -976,7 +981,7 @@ fun BottomSheetPlayer(
                                 Box(
                                     Modifier
                                         .fillMaxSize()
-                                        .alpha(backgroundAlpha)
+                                        .graphicsLayer { alpha = state.progress.coerceIn(0f, 1f); clip = true }
                                         .background(Brush.verticalGradient(colorStops = gradientColorStops))
                                         .background(Color.Black.copy(alpha = 0.2f)),
                                 )
@@ -1448,129 +1453,29 @@ fun BottomSheetPlayer(
 
             Spacer(Modifier.height(24.dp))
 
-            when (sliderStyle) {
-                SliderStyle.DEFAULT -> {
-                    Slider(
-                        value = (sliderPosition ?: effectivePosition).toFloat(),
-                        valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-                        onValueChange = {
-                            if (!isListenTogetherGuest) {
-                                sliderPosition = it.toLong()
-                            }
-                        },
-                        onValueChangeFinished = {
-                            if (!isListenTogetherGuest) {
-                                sliderPosition?.let {
-                                    if (isCasting) {
-                                        castHandler?.seekTo(it)
-                                        lastManualSeekTime = System.currentTimeMillis()
-                                    } else {
-                                        playerConnection.player.seekTo(it)
-                                    }
-                                    position = it
-                                }
-                                sliderPosition = null
-                            }
-                        },
-                        enabled = !isListenTogetherGuest,
-                        colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
-                        track = { sliderState ->
-                            BufferedDefaultSliderTrack(
-                                sliderState = sliderState,
-                                bufferedFraction = bufferedFraction,
-                                colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
-                            )
-                        },
-                        modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-                    )
-                }
-
-                SliderStyle.WAVY -> {
-                    if (squigglySlider) {
-                        SquigglySlider(
-                            value = (sliderPosition ?: effectivePosition).toFloat(),
-                            valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-                            onValueChange = {
-                                sliderPosition = it.toLong()
-                            },
-                            onValueChangeFinished = {
-                                sliderPosition?.let {
-                                    if (isCasting) {
-                                        castHandler?.seekTo(it)
-                                        lastManualSeekTime = System.currentTimeMillis()
-                                    } else {
-                                        playerConnection.player.seekTo(it)
-                                    }
-                                    position = it
-                                }
-                                sliderPosition = null
-                            },
-                            modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-                            colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
-                            isPlaying = effectiveIsPlaying,
-                        )
+            PlayerSeekSlider(
+                sliderPositionState = sliderPositionState,
+                effectivePositionState = effectivePositionState,
+                positionState = positionState,
+                duration = duration,
+                sliderStyle = sliderStyle,
+                squigglySlider = squigglySlider,
+                isListenTogetherGuest = isListenTogetherGuest,
+                isCasting = isCasting,
+                effectiveIsPlaying = effectiveIsPlaying,
+                playerBackground = playerBackground,
+                useDarkTheme = useDarkTheme,
+                textButtonColor = textButtonColor,
+                bufferedFractionProvider = { bufferedFraction },
+                onSeek = { target ->
+                    if (isCasting) {
+                        castHandler?.seekTo(target)
+                        lastManualSeekTime = System.currentTimeMillis()
                     } else {
-                        WavySlider(
-                            value = (sliderPosition ?: effectivePosition).toFloat(),
-                            valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-                            onValueChange = {
-                                sliderPosition = it.toLong()
-                            },
-                            onValueChangeFinished = {
-                                sliderPosition?.let {
-                                    if (isCasting) {
-                                        castHandler?.seekTo(it)
-                                        lastManualSeekTime = System.currentTimeMillis()
-                                    } else {
-                                        playerConnection.player.seekTo(it)
-                                    }
-                                    position = it
-                                }
-                                sliderPosition = null
-                            },
-                            colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
-                            modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-                            isPlaying = effectiveIsPlaying,
-                        )
+                        playerConnection.player.seekTo(target)
                     }
-                }
-
-                SliderStyle.SLIM -> {
-                    Slider(
-                        value = (sliderPosition ?: effectivePosition).toFloat(),
-                        valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat()),
-                        onValueChange = {
-                            if (!isListenTogetherGuest) {
-                                sliderPosition = it.toLong()
-                            }
-                        },
-                        onValueChangeFinished = {
-                            if (!isListenTogetherGuest) {
-                                sliderPosition?.let {
-                                    if (isCasting) {
-                                        castHandler?.seekTo(it)
-                                        lastManualSeekTime = System.currentTimeMillis()
-                                    } else {
-                                        playerConnection.player.seekTo(it)
-                                    }
-                                    position = it
-                                }
-                                sliderPosition = null
-                            }
-                        },
-                        enabled = !isListenTogetherGuest,
-                        thumb = { Spacer(modifier = Modifier.size(0.dp)) },
-                        track = { sliderState ->
-                            BufferedSlimSliderTrack(
-                                sliderState = sliderState,
-                                bufferedFraction = bufferedFraction,
-                                colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
-                            )
-                        },
-                        modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
-                    )
-                }
-            }
+                },
+            )
 
             Spacer(Modifier.height(4.dp))
 
@@ -1582,12 +1487,10 @@ fun BottomSheetPlayer(
                         .fillMaxWidth()
                         .padding(horizontal = PlayerHorizontalPadding + 4.dp),
             ) {
-                Text(
-                    text = makeTimeString(sliderPosition ?: effectivePosition),
-                    style = MaterialTheme.typography.labelMedium,
+                PlayerElapsedTime(
+                    sliderPositionState = sliderPositionState,
+                    effectivePositionState = effectivePositionState,
                     color = TextBackgroundColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
 
                 Text(
@@ -2351,4 +2254,136 @@ private fun Color.limitLuminanceForWhiteText(): Color {
     if (luminance <= MAX_GRADIENT_LUMINANCE) return this
     val factor = MAX_GRADIENT_LUMINANCE / luminance
     return copy(red = red * factor, green = green * factor, blue = blue * factor)
+}
+
+@Composable
+private fun PlayerElapsedTime(
+    sliderPositionState: State<Long?>,
+    effectivePositionState: State<Long>,
+    color: Color,
+) {
+    Text(
+        text = makeTimeString(sliderPositionState.value ?: effectivePositionState.value),
+        style = MaterialTheme.typography.labelMedium,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * Seek slider for the expanded player. Position state is read here, not in the caller, so the
+ * 100 ms position ticks only recompose the slider and not the surrounding controls.
+ */
+@Composable
+private fun PlayerSeekSlider(
+    sliderPositionState: MutableState<Long?>,
+    effectivePositionState: State<Long>,
+    positionState: MutableLongState,
+    duration: Long,
+    sliderStyle: SliderStyle,
+    squigglySlider: Boolean,
+    isListenTogetherGuest: Boolean,
+    isCasting: Boolean,
+    effectiveIsPlaying: Boolean,
+    playerBackground: PlayerBackgroundStyle,
+    useDarkTheme: Boolean,
+    textButtonColor: Color,
+    bufferedFractionProvider: () -> Float,
+    onSeek: (Long) -> Unit,
+) {
+    var sliderPosition by sliderPositionState
+    val effectivePosition by effectivePositionState
+    val valueRange = 0f..(if (duration == C.TIME_UNSET) 0f else duration.toFloat())
+    val finishSeek = {
+        sliderPosition?.let {
+            onSeek(it)
+            positionState.longValue = it
+        }
+        sliderPosition = null
+    }
+
+    when (sliderStyle) {
+        SliderStyle.DEFAULT -> {
+            Slider(
+                value = (sliderPosition ?: effectivePosition).toFloat(),
+                valueRange = valueRange,
+                onValueChange = {
+                    if (!isListenTogetherGuest) {
+                        sliderPosition = it.toLong()
+                    }
+                },
+                onValueChangeFinished = {
+                    if (!isListenTogetherGuest) {
+                        finishSeek()
+                    }
+                },
+                enabled = !isListenTogetherGuest,
+                colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
+                track = { sliderState ->
+                    BufferedDefaultSliderTrack(
+                        sliderState = sliderState,
+                        bufferedFraction = bufferedFractionProvider(),
+                        colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
+                    )
+                },
+                modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+            )
+        }
+
+        SliderStyle.WAVY -> {
+            if (squigglySlider) {
+                SquigglySlider(
+                    value = (sliderPosition ?: effectivePosition).toFloat(),
+                    valueRange = valueRange,
+                    onValueChange = {
+                        sliderPosition = it.toLong()
+                    },
+                    onValueChangeFinished = { finishSeek() },
+                    modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+                    colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
+                    isPlaying = effectiveIsPlaying,
+                )
+            } else {
+                WavySlider(
+                    value = (sliderPosition ?: effectivePosition).toFloat(),
+                    valueRange = valueRange,
+                    onValueChange = {
+                        sliderPosition = it.toLong()
+                    },
+                    onValueChangeFinished = { finishSeek() },
+                    colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
+                    modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+                    isPlaying = effectiveIsPlaying,
+                )
+            }
+        }
+
+        SliderStyle.SLIM -> {
+            Slider(
+                value = (sliderPosition ?: effectivePosition).toFloat(),
+                valueRange = valueRange,
+                onValueChange = {
+                    if (!isListenTogetherGuest) {
+                        sliderPosition = it.toLong()
+                    }
+                },
+                onValueChangeFinished = {
+                    if (!isListenTogetherGuest) {
+                        finishSeek()
+                    }
+                },
+                enabled = !isListenTogetherGuest,
+                thumb = { Spacer(modifier = Modifier.size(0.dp)) },
+                track = { sliderState ->
+                    BufferedSlimSliderTrack(
+                        sliderState = sliderState,
+                        bufferedFraction = bufferedFractionProvider(),
+                        colors = PlayerSliderColors.getSliderColors(textButtonColor, playerBackground, useDarkTheme),
+                    )
+                },
+                modifier = Modifier.padding(horizontal = PlayerHorizontalPadding),
+            )
+        }
+    }
 }

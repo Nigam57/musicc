@@ -19,11 +19,24 @@ import com.metrolist.music.utils.InternalIntents
  */
 class MusicWidgetReceiver : AppWidgetProvider() {
 
+    override fun onEnabled(context: Context) {
+        WidgetPresence.invalidate()
+    }
+
+    override fun onDisabled(context: Context) {
+        WidgetPresence.invalidate()
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        WidgetPresence.invalidate()
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        WidgetPresence.invalidate()
         // Only trigger update through MusicService if it's already running
         // This prevents BackgroundServiceStartNotAllowedException on Android 14+
         if (MusicService.isRunning) {

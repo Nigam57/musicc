@@ -70,6 +70,7 @@ import com.metrolist.music.ui.component.LibrarySearchEmptyPlaceholder
 import com.metrolist.music.ui.component.LibrarySearchHeader
 import com.metrolist.music.ui.component.LocalMenuState
 import com.metrolist.music.ui.component.SortHeader
+import com.metrolist.music.utils.EntrySyncThrottle
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
 import com.metrolist.music.viewmodels.LibraryArtistsViewModel
@@ -128,7 +129,7 @@ fun LibraryArtistsScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (ytmSync) {
+        if (ytmSync && EntrySyncThrottle.tryAcquire("artists")) {
             withContext(Dispatchers.IO) {
                 viewModel.sync()
             }

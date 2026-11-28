@@ -5,9 +5,9 @@
 
 package com.metrolist.music.qobuz
 
+import com.metrolist.innertube.utils.SharedOkHttp
 import com.metrolist.music.constants.QobuzAudioQuality
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -101,7 +101,7 @@ object QobuzAudioProvider {
     // execute() has no suspension point — so callTimeout is the real per-request
     // cap that stops a Cloudflare 522 from hanging ~20s before we mark the host
     // down and fall back to YouTube.
-    private val client = OkHttpClient.Builder()
+    private val client = SharedOkHttp.base.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(9, TimeUnit.SECONDS)
         .callTimeout(9, TimeUnit.SECONDS)

@@ -5,6 +5,7 @@
 
 package com.metrolist.music.viewmodels
 
+import com.metrolist.innertube.utils.SharedOkHttp
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -21,7 +22,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import com.metrolist.music.constants.DataSyncIdKey
@@ -442,7 +442,7 @@ class BackupRestoreViewModel @Inject constructor(
             val sapisidHash = sha1("$currentTime $sapisid $origin")
             val authHeader = "SAPISIDHASH ${currentTime}_$sapisidHash"
 
-            val client = OkHttpClient()
+            val client = SharedOkHttp.base
             val requestBody = """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"1.20240101.01.00"}}}"""
                 .toRequestBody("application/json".toMediaType())
 

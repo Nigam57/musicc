@@ -76,6 +76,7 @@ import com.metrolist.music.ui.component.LibraryAlbumGridItem
 import com.metrolist.music.ui.component.LibraryAlbumListItem
 import com.metrolist.music.ui.component.LocalMenuState
 import com.metrolist.music.ui.component.SortHeader
+import com.metrolist.music.utils.EntrySyncThrottle
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
 import com.metrolist.music.viewmodels.LibraryAlbumsViewModel
@@ -140,7 +141,7 @@ fun LibraryAlbumsScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (ytmSync) {
+        if (ytmSync && EntrySyncThrottle.tryAcquire("albums")) {
             withContext(Dispatchers.IO) {
                 viewModel.sync()
             }

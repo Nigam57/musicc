@@ -248,8 +248,10 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var database: MusicDatabase
 
+    // Lazy so building the caches, DownloadManager and download index is not done on the main
+    // thread inside super.onCreate; it is warmed on IO from onCreate instead.
     @Inject
-    lateinit var downloadUtil: DownloadUtil
+    lateinit var downloadUtilLazy: dagger.Lazy<DownloadUtil>
 
     @Inject
     lateinit var syncUtils: SyncUtils
@@ -422,6 +424,8 @@ class MainActivity : ComponentActivity() {
                 }
         }
 
+        lifecycleScope.launch(Dispatchers.IO) { downloadUtilLazy.get() }
+
         holdFirstFrameUntilPreferencesLoad()
 
         setContent {
@@ -438,7 +442,7 @@ class MainActivity : ComponentActivity() {
                     onLatestVersionNameChange = { latestVersionName = it },
                     playerConnection = playerConnectionSnapshot,
                     database = database,
-                    downloadUtil = downloadUtil,
+                    downloadUtil = downloadUtilLazy.get(),
                     syncUtils = syncUtils,
                 )
             }
@@ -605,6 +609,8 @@ class MainActivity : ComponentActivity() {
                                     ImageRequest
                                         .Builder(this@MainActivity)
                                         .data(song.thumbnailUrl)
+                                        // Palette downsamples to ~112px anyway; decoding the full artwork is wasted work.
+                                        .size(128, 128)
                                         .allowHardware(false)
                                         .memoryCachePolicy(CachePolicy.ENABLED)
                                         .diskCachePolicy(CachePolicy.ENABLED)

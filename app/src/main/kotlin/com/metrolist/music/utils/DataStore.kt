@@ -21,7 +21,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -95,8 +98,21 @@ suspend fun Context.safeDataStoreEdit(
 private var prefsSnapshot: Preferences? = null
     set(value) {
         field = value
-        if (value != null) snapshotLoaded.complete(Unit)
+        if (value != null) {
+            snapshotLoaded.complete(Unit)
+            prefsState.value = value
+        }
     }
+
+/**
+ * Single app-wide observable view of the snapshot. [rememberPreference] derives per-key values
+ * from it, so list items no longer each open their own DataStore collector.
+ */
+private val prefsState = MutableStateFlow<Preferences?>(null)
+
+@PublishedApi
+internal fun <T> observeSnapshotPreference(transform: (Preferences) -> T): Flow<T> =
+    prefsState.filterNotNull().map(transform).distinctUntilChanged()
 
 private val snapshotLoaded = CompletableDeferred<Unit>()
 
@@ -161,9 +177,7 @@ fun <T> rememberPreference(
 
     val state =
         remember {
-            context.dataStore.data
-                .map { it[key] ?: defaultValue }
-                .distinctUntilChanged()
+            observeSnapshotPreference { it[key] ?: defaultValue }
         }.collectAsStateWithLifecycle(remember { snapshotValueOrNull(key) ?: defaultValue })
 
     return remember {
@@ -196,9 +210,7 @@ inline fun <reified T : Enum<T>> rememberEnumPreference(
 
     val state =
         remember {
-            context.dataStore.data
-                .map { it[key].toEnum(defaultValue = defaultValue) }
-                .distinctUntilChanged()
+            observeSnapshotPreference { it[key].toEnum(defaultValue = defaultValue) }
         }.collectAsStateWithLifecycle(
             remember { snapshotValueOrNull(key).toEnum(defaultValue = defaultValue) },
         )

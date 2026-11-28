@@ -251,6 +251,7 @@ import com.metrolist.music.widget.MetrolistWidgetManager
 import com.metrolist.music.widget.MusicWidgetReceiver
 import com.metrolist.music.widget.PlaylistWidgetReceiver
 import com.metrolist.music.widget.TurntableWidgetReceiver
+import com.metrolist.music.widget.WidgetPresence
 import com.metrolist.music.ui.utils.resize
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
@@ -645,6 +646,7 @@ class MusicService :
                         screenOffHandler.removeCallbacks(pauseTimeout)
                         discordIntentionalDisconnect = false
                         syncDiscordState()
+                        if (player.isPlaying) updateWidgetUI(true)
                     }
                 }
             }
@@ -1174,11 +1176,6 @@ class MusicService :
                 Timber.tag("MusicService").i("Player recreated with AudioTrackPlaybackParams: $useAudioTrackParams")
             }
 
-        // Initialize Discord RPC manager (rehydrates token, reconnects gateway)
-        if (!DiscordRpcManager.isInitialized()) {
-            DiscordRpcManager.init(this@MusicService)
-        }
-
         dataStore.data
             .map { it[EnableDiscordRPCKey] ?: true }
             .debounce(300)
@@ -1187,9 +1184,17 @@ class MusicService :
                 Timber.tag("DiscordSvc").i("RPC toggle: enabled=%s, isReady=%s, hasToken=%s",
                     enabled, DiscordRpcManager.isReady(), DiscordRpcManager.getAccessToken() != null)
                 discordRpcEnabled = enabled
+                setDiscordPolling(enabled)
                 if (enabled) {
                     discordIntentionalDisconnect = false
-                    if (DiscordRpcManager.isReady()) {
+                    if (!DiscordRpcManager.isInitialized()) {
+                        // Rehydrates the persisted token and reconnects; only paid for when RPC is on.
+                        scope.launch(Dispatchers.IO) {
+                            if (!DiscordRpcManager.isInitialized()) {
+                                DiscordRpcManager.init(this@MusicService)
+                            }
+                        }
+                    } else if (DiscordRpcManager.isReady()) {
                         Timber.tag("DiscordSvc").i("RPC toggle: already ready, syncing RPC")
                         syncDiscordState()
                     } else if (DiscordRpcManager.getAccessToken() != null) {
@@ -1255,14 +1260,6 @@ class MusicService :
                     Timber.tag("DiscordSvc").i("Settings changed, syncing RPC")
                     syncDiscordState()
                 }
-            }
-        }
-
-        scope.launch {
-            while (isActive) {
-                delay(5_000)
-                Timber.tag("DiscordSvc").v("polling: periodic syncDiscordState tick")
-                syncDiscordState()
             }
         }
 
@@ -1373,81 +1370,85 @@ class MusicService :
             dataStore.data.map { it[AutoLoadMoreKey] ?: true }.distinctUntilChanged().collect { cachedAutoLoadMore = it }
         }
         if (startupPrefs!![PersistentQueueKey] ?: true) {
-            val queueFile = filesDir.resolve(PERSISTENT_QUEUE_FILE)
-            if (queueFile.exists()) {
-                runCatching {
-                    queueFile.inputStream().use { fis ->
-                        ObjectInputStream(fis).use { oos ->
-                            oos.readObject() as PersistQueue
-                        }
-                    }
-                }.onSuccess { queue ->
+            // Deserialising the persisted files is disk I/O; keep it off the main thread. The
+            // queue is still restored first, then automix, then player state.
+            scope.launch(Dispatchers.IO) {
+                val queueFile = filesDir.resolve(PERSISTENT_QUEUE_FILE)
+                if (queueFile.exists()) {
                     runCatching {
-                        val restoredQueue = queue.toQueue()
+                        queueFile.inputStream().use { fis ->
+                            ObjectInputStream(fis).use { oos ->
+                                oos.readObject() as PersistQueue
+                            }
+                        }
+                    }.onSuccess { queue ->
+                        runCatching {
+                            val restoredQueue = queue.toQueue()
+                            scope.launch {
+                                playerInitialized.first { it }
+                                if (isActive) {
+                                    playQueue(
+                                        queue = restoredQueue,
+                                        playWhenReady = false,
+                                        restoringQueue = true,
+                                    )
+                                }
+                            }
+                        }.onFailure { error ->
+                            Timber.tag(TAG).w(error, "Failed to restore persisted queue, clearing data")
+                            clearPersistedQueueFiles()
+                        }
+                    }.onFailure { error ->
+                        Timber.tag(TAG).w(error, "Failed to read persisted queue, clearing data")
+                        clearPersistedQueueFiles()
+                    }
+                }
+
+                val automixFile = filesDir.resolve(PERSISTENT_AUTOMIX_FILE)
+                if (automixFile.exists()) {
+                    runCatching {
+                        automixFile.inputStream().use { fis ->
+                            ObjectInputStream(fis).use { oos ->
+                                oos.readObject() as PersistQueue
+                            }
+                        }
+                    }.onSuccess { queue ->
+                        runCatching {
+                            automixItems.value = queue.items.map { it.toMediaItem() }
+                        }.onFailure { error ->
+                            Timber.tag(TAG).w(error, "Failed to restore automix queue, clearing data")
+                            clearPersistedQueueFiles()
+                        }
+                    }.onFailure { error ->
+                        Timber.tag(TAG).w(error, "Failed to read automix queue, clearing data")
+                        clearPersistedQueueFiles()
+                    }
+                }
+
+                val playerStateFile = filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE)
+                if (playerStateFile.exists()) {
+                    runCatching {
+                        playerStateFile.inputStream().use { fis ->
+                            ObjectInputStream(fis).use { oos ->
+                                oos.readObject() as PersistPlayerState
+                            }
+                        }
+                    }.onSuccess { playerState ->
                         scope.launch {
-                            playerInitialized.first { it }
-                            if (isActive) {
-                                playQueue(
-                                    queue = restoredQueue,
-                                    playWhenReady = false,
-                                    restoringQueue = true,
-                                )
+                            delay(1000) // Wait for queue to be loaded
+                            // Don't restore repeat/shuffle from playerState as they are already set from DataStore (source of truth)
+                            // player.repeatMode = playerState.repeatMode
+                            // player.shuffleModeEnabled = playerState.shuffleModeEnabled
+                            playerVolume.value = playerState.volume
+
+                            if (playerState.currentMediaItemIndex < player.mediaItemCount) {
+                                player.seekTo(playerState.currentMediaItemIndex, playerState.currentPosition)
                             }
                         }
                     }.onFailure { error ->
-                        Timber.tag(TAG).w(error, "Failed to restore persisted queue, clearing data")
+                        Timber.tag(TAG).w(error, "Failed to read player state, clearing data")
                         clearPersistedQueueFiles()
                     }
-                }.onFailure { error ->
-                    Timber.tag(TAG).w(error, "Failed to read persisted queue, clearing data")
-                    clearPersistedQueueFiles()
-                }
-            }
-
-            val automixFile = filesDir.resolve(PERSISTENT_AUTOMIX_FILE)
-            if (automixFile.exists()) {
-                runCatching {
-                    automixFile.inputStream().use { fis ->
-                        ObjectInputStream(fis).use { oos ->
-                            oos.readObject() as PersistQueue
-                        }
-                    }
-                }.onSuccess { queue ->
-                    runCatching {
-                        automixItems.value = queue.items.map { it.toMediaItem() }
-                    }.onFailure { error ->
-                        Timber.tag(TAG).w(error, "Failed to restore automix queue, clearing data")
-                        clearPersistedQueueFiles()
-                    }
-                }.onFailure { error ->
-                    Timber.tag(TAG).w(error, "Failed to read automix queue, clearing data")
-                    clearPersistedQueueFiles()
-                }
-            }
-
-            val playerStateFile = filesDir.resolve(PERSISTENT_PLAYER_STATE_FILE)
-            if (playerStateFile.exists()) {
-                runCatching {
-                    playerStateFile.inputStream().use { fis ->
-                        ObjectInputStream(fis).use { oos ->
-                            oos.readObject() as PersistPlayerState
-                        }
-                    }
-                }.onSuccess { playerState ->
-                    scope.launch {
-                        delay(1000) // Wait for queue to be loaded
-                        // Don't restore repeat/shuffle from playerState as they are already set from DataStore (source of truth)
-                        // player.repeatMode = playerState.repeatMode
-                        // player.shuffleModeEnabled = playerState.shuffleModeEnabled
-                        playerVolume.value = playerState.volume
-
-                        if (playerState.currentMediaItemIndex < player.mediaItemCount) {
-                            player.seekTo(playerState.currentMediaItemIndex, playerState.currentPosition)
-                        }
-                    }
-                }.onFailure { error ->
-                    Timber.tag(TAG).w(error, "Failed to read player state, clearing data")
-                    clearPersistedQueueFiles()
                 }
             }
         }
@@ -4263,6 +4264,27 @@ class MusicService :
         }
     }
 
+    private var discordPollJob: Job? = null
+
+    // Covers presence refresh and reconnect retries; syncDiscordState is a no-op while disabled,
+    // so the loop only exists while RPC is enabled.
+    private fun setDiscordPolling(enabled: Boolean) {
+        if (!enabled) {
+            discordPollJob?.cancel()
+            discordPollJob = null
+            return
+        }
+        if (discordPollJob?.isActive == true) return
+        discordPollJob =
+            scope.launch {
+                while (isActive) {
+                    delay(5_000)
+                    Timber.tag("DiscordSvc").v("polling: periodic syncDiscordState tick")
+                    syncDiscordState()
+                }
+            }
+    }
+
     private fun syncDiscordState() {
         if (!discordRpcEnabled) return
 
@@ -5787,7 +5809,9 @@ class MusicService :
         widgetUpdateJob =
             scope.launch {
                 while (isActive) {
-                    if (player.isPlaying) {
+                    // Nothing to refresh without a placed widget or while the screen is off;
+                    // SCREEN_ON and the widget providers' onUpdate trigger an immediate render.
+                    if (player.isPlaying && !isScreenOff && WidgetPresence.hasPlacedWidgets(this@MusicService)) {
                         updateWidgetUI(true)
                     }
                     delay(WIDGET_REFRESH_MS)

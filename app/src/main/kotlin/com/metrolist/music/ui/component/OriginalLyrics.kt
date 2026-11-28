@@ -76,6 +76,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -560,7 +561,7 @@ fun OriginalLyrics(
             return@LaunchedEffect
         }
         while (isActive) {
-            delay(8) // Faster update for word-by-word animation
+            withFrameNanos { } // Update once per frame for word-by-word animation
             val sliderPosition = sliderPositionProvider()
             isSeeking = sliderPosition != null
             val position = sliderPosition ?: playerConnection.player.currentPosition
@@ -887,8 +888,6 @@ fun OriginalLyrics(
                     }
                 } else {
                     val lyricsOffset = currentSong?.song?.lyricsOffset?.toLong() ?: 0L
-                    val effectivePlaybackPosition = currentPlaybackPosition + lyricsOffset
-
                     itemsIndexed(
                         items = lines,
                         key = { index, item -> "$index-${item.time}" }, // Add stable key
@@ -1076,6 +1075,9 @@ fun OriginalLyrics(
                         ) {
                             // Use time-based active check to sync both main and background lines with same timestamp
                             val isActiveLine = (isActiveByIndex || isActiveByTime) && isSynced
+                            // Only the active line reads the per-frame position (every use below is guarded by
+                            // isActiveLine), so inactive lines and the list itself are not recomposed on each tick.
+                            val effectivePlaybackPosition = if (isActiveLine) currentPlaybackPosition + lyricsOffset else 0L
                             val lineColor =
                                 if (isActiveLine) {
                                     if (item.isBackground) expressiveAccent.copy(alpha = 0.85f) else expressiveAccent

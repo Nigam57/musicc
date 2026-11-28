@@ -89,6 +89,7 @@ import com.metrolist.music.ui.component.SongListItem
 import com.metrolist.music.ui.component.SortHeader
 import com.metrolist.music.ui.menu.SongMenu
 import com.metrolist.music.ui.utils.isScrollingUp
+import com.metrolist.music.utils.EntrySyncThrottle
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
 import com.metrolist.music.viewmodels.LibrarySongsViewModel
@@ -241,7 +242,7 @@ fun LibrarySongsScreen(
         }
 
     LaunchedEffect(Unit) {
-        if (ytmSync) {
+        if (ytmSync && EntrySyncThrottle.tryAcquire("songs_$filter")) {
             when (filter) {
                 SongFilter.LIKED -> viewModel.syncLikedSongs()
                 SongFilter.LIBRARY -> viewModel.syncLibrarySongs()

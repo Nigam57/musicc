@@ -5,6 +5,7 @@
 
 package com.metrolist.music.api
 
+import com.metrolist.innertube.utils.SharedOkHttp
 import com.metrolist.music.constants.OpenRouterDefaultBaseUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +22,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
@@ -34,8 +34,8 @@ private val translationJson = Json { ignoreUnknownKeys = true }
 
 object OpenRouterService {
     private val client =
-        OkHttpClient
-            .Builder()
+        SharedOkHttp.base
+            .newBuilder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

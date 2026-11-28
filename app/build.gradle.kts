@@ -24,6 +24,7 @@ plugins {
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.protobuf)
+    alias(libs.plugins.baselineprofile)
 }
 
 android {
@@ -153,6 +154,19 @@ android {
         }
     }
 
+    buildTypes {
+        // Plugin-generated build types; give them a signature so they install without a release keystore.
+        // Like release, these never embed a crash-report token.
+        create("benchmarkRelease") {
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "CRASH_REPORT_TOKEN", "\"\"")
+        }
+        create("nonMinifiedRelease") {
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "CRASH_REPORT_TOKEN", "\"\"")
+        }
+    }
+
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_21
@@ -240,6 +254,8 @@ configurations.configureEach {
 }
 
 dependencies {
+    implementation(libs.profileinstaller)
+    "baselineProfile"(project(":baselineprofile"))
     implementation(libs.guava)
     implementation(libs.coroutines.guava)
 

@@ -26,11 +26,24 @@ class PlaylistWidgetReceiver : AppWidgetProvider() {
     @Inject
     lateinit var playlistWidgetManager: PlaylistWidgetManager
 
+    override fun onEnabled(context: Context) {
+        WidgetPresence.invalidate()
+    }
+
+    override fun onDisabled(context: Context) {
+        WidgetPresence.invalidate()
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        WidgetPresence.invalidate()
+    }
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
+        WidgetPresence.invalidate()
         refreshIdleWidgets(appWidgetManager, appWidgetIds)
     }
 

@@ -552,7 +552,8 @@ fun SongListItem(
                      isActive = isActive,
                      isPlaying = isPlaying,
                      shape = RoundedCornerShape(ThumbnailCornerRadius),
-                     modifier = Modifier.size(ListThumbnailSize)
+                     modifier = Modifier.size(ListThumbnailSize),
+                     imageSizePx = ListThumbnailImageSizePx,
                  )
              },
              trailingContent = trailingContent,
@@ -778,7 +779,8 @@ fun AlbumListItem(
             isActive = isActive,
             isPlaying = isPlaying,
             shape = RoundedCornerShape(ThumbnailCornerRadius),
-            modifier = Modifier.size(ListThumbnailSize)
+            modifier = Modifier.size(ListThumbnailSize),
+            imageSizePx = ListThumbnailImageSizePx,
         )
     },
     trailingContent = trailingContent,
@@ -1116,7 +1118,8 @@ fun MediaMetadataListItem(
                 isActive = isActive,
                 isPlaying = isPlaying,
                 shape = RoundedCornerShape(ThumbnailCornerRadius),
-                modifier = Modifier.size(ListThumbnailSize)
+                modifier = Modifier.size(ListThumbnailSize),
+                imageSizePx = ListThumbnailImageSizePx,
             )
         },
         trailingContent = trailingContent,
@@ -1217,7 +1220,8 @@ fun YouTubeListItem(
                     isActive = isActive,
                     isPlaying = isPlaying,
                     shape = if (item is ArtistItem) CircleShape else RoundedCornerShape(ThumbnailCornerRadius),
-                    modifier = Modifier.size(ListThumbnailSize)
+                    modifier = Modifier.size(ListThumbnailSize),
+                    imageSizePx = ListThumbnailImageSizePx,
                 )
             },
             trailingContent = trailingContent,
@@ -1480,6 +1484,11 @@ fun LocalAlbumsGrid(
     modifier = modifier
 )
 
+private const val DefaultThumbnailImageSizePx = 544
+
+/** Image size for [ListThumbnailSize] thumbnails: at least 3x the 48dp displayed size. */
+private const val ListThumbnailImageSizePx = 200
+
 @Composable
 fun ItemThumbnail(
     thumbnailUrl: String?,
@@ -1489,7 +1498,8 @@ fun ItemThumbnail(
     modifier: Modifier = Modifier,
     albumIndex: Int? = null,
     isSelected: Boolean = false,
-    thumbnailRatio: Float = 1f
+    thumbnailRatio: Float = 1f,
+    imageSizePx: Int = DefaultThumbnailImageSizePx,
 ) {
     val cropAlbumArt by rememberPreference(CropAlbumArtKey, false)
     
@@ -1503,7 +1513,7 @@ fun ItemThumbnail(
         if (albumIndex == null) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
-                    .data(thumbnailUrl?.resize(544, 544))
+                    .data(thumbnailUrl?.resize(imageSizePx, imageSizePx))
                     .memoryCachePolicy(coil3.request.CachePolicy.ENABLED)
                     .diskCachePolicy(coil3.request.CachePolicy.ENABLED)
                     .networkCachePolicy(coil3.request.CachePolicy.ENABLED)
