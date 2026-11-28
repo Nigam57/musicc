@@ -46,9 +46,6 @@ jobs:
           cache-encryption-key: ${{ secrets.GRADLE_CACHE_KEY }}
           cache-cleanup: on-success
 
-      - name: Setup and Generate Protobuf
-        uses: ./.github/actions/setup-protobuf
-
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
@@ -120,9 +117,6 @@ jobs:
         with:
           cache-encryption-key: ${{ secrets.GRADLE_CACHE_KEY }}
           cache-cleanup: on-success
-
-      - name: Setup and Generate Protobuf
-        uses: ./.github/actions/setup-protobuf
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
