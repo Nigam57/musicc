@@ -28,7 +28,7 @@ Everyone in a room needs 0.2.0. Rooms now run on Neuma's own server, so people s
 ---v0.1.0
 First real release after the 0.0.1 beta. Most of the work went into things that were quietly broken, plus a new setup screen and a faster app overall.
 
-**Before you update:** if you have the 0.0.1 beta, uninstall it first. That build was a debug build with a different package name and signature, so this version installs as a separate app and can't take over its data.
+Before you update: if you have the 0.0.1 beta, uninstall it first. That build was a debug build with a different package name and signature, so this version installs as a separate app and can't take over its data.
 
 ### Fixed
 - The setup screen no longer flashes up for a second on every launch, and the settings you pick in it actually apply now.
