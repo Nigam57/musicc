@@ -107,7 +107,6 @@ import com.metrolist.innertube.utils.completed
 import com.metrolist.innertube.utils.parseCookieString
 import com.metrolist.music.LocalDatabase
 import com.metrolist.music.LocalArtistNameAliases
-import com.metrolist.music.LocalListenTogetherManager
 import com.metrolist.music.LocalPlayerAwareWindowInsets
 import com.metrolist.music.LocalPlayerConnection
 import com.metrolist.music.R
@@ -140,6 +139,7 @@ import com.metrolist.music.models.SectionType
 import com.metrolist.music.playback.SpotifyYouTubeMapper
 import com.metrolist.music.playback.queues.SpotifyPlaylistQueue
 import com.metrolist.music.playback.queues.SpotifyQueue
+import com.metrolist.music.ui.player.rememberIsListenTogetherGuest
 import com.metrolist.spotify.Spotify
 import timber.log.Timber
 import com.metrolist.music.ui.component.YouTubeListItem
@@ -230,8 +230,7 @@ fun CommunityPlaylistCard(
 ) {
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current
-    val listenTogetherManager = LocalListenTogetherManager.current
-    val isListenTogetherGuest = listenTogetherManager?.let { it.isInRoom && !it.isHost } ?: false
+    val isListenTogetherGuest = rememberIsListenTogetherGuest()
     val scope = rememberCoroutineScope()
     val isDark = isSystemInDarkTheme()
     val artistNameAliases = LocalArtistNameAliases.current
@@ -672,8 +671,7 @@ fun HomeScreen(
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
     val haptic = LocalHapticFeedback.current
-    val listenTogetherManager = LocalListenTogetherManager.current
-    val isListenTogetherGuest = listenTogetherManager?.let { it.isInRoom && !it.isHost } ?: false
+    val isListenTogetherGuest = rememberIsListenTogetherGuest()
 
     val isPlaying by playerConnection.isEffectivelyPlaying.collectAsStateWithLifecycle()
     val mediaMetadata by playerConnection.mediaMetadata.collectAsStateWithLifecycle()

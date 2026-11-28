@@ -49,7 +49,7 @@ class MessageCodec(
         messageType: String,
         payload: ByteArray,
     ): MessageLite? {
-        if (payload.isEmpty()) return null
+        // An empty payload is a valid message whose fields are all defaults (e.g. KICKED without a reason).
         return when (messageType) {
             MessageTypes.ROOM_CREATED -> RoomCreatedPayload.parseFrom(payload)
             MessageTypes.JOIN_REQUEST -> JoinRequestPayload.parseFrom(payload)

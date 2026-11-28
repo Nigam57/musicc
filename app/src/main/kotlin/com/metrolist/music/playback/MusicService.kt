@@ -382,6 +382,23 @@ class MusicService :
             get() = this@MusicService
     }
 
+    /** Returns true while Listen Together forbids local playback control (the user is a guest). */
+    @Volatile
+    var listenTogetherPlaybackGuard: (() -> Boolean)? = null
+
+    /** Set while ListenTogetherManager applies the host's state, which the guest block must let through. */
+    @Volatile
+    var listenTogetherInternalSync: Boolean = false
+
+    @Volatile
+    var listenTogetherRestartSongHook: (() -> Unit)? = null
+
+    /** True when a media session controller (notification, lock screen, Bluetooth) must not change playback. */
+    fun isListenTogetherGuestBlocked(): Boolean = !listenTogetherInternalSync && listenTogetherPlaybackGuard?.invoke() == true
+
+    // The manager's own binding to this service's player, so Listen Together keeps syncing in the background.
+    private var listenTogetherConnection: PlayerConnection? = null
+
     private lateinit var connectivityManager: ConnectivityManager
     lateinit var connectivityObserver: NetworkConnectivityObserver
     val waitingForNetworkConnection = MutableStateFlow(false)
@@ -800,6 +817,7 @@ class MusicService :
                     ),
                 ).setBitmapLoader(CoilBitmapLoader(this, scope))
                 .build()
+        attachListenTogether()
         player.repeatMode = startupPrefs!![RepeatModeKey] ?: REPEAT_MODE_OFF
 
         if (startupPrefs!![RememberShuffleAndRepeatKey] ?: true) {
@@ -5330,6 +5348,7 @@ class MusicService :
         // A failure while saving state must not leak the session, or the next service
         // instance fails with a duplicate session ID.
         try {
+            detachListenTogether()
             releasePlaybackState()
         } finally {
             mediaSession?.release()
@@ -5391,6 +5410,27 @@ class MusicService :
     }
 
     override fun onBind(intent: Intent?) = super.onBind(intent) ?: binder
+
+    private fun attachListenTogether() {
+        try {
+            listenTogetherManager.initialize()
+            listenTogetherConnection =
+                PlayerConnection(this, binder, database, scope).also(listenTogetherManager::setPlayerConnection)
+        } catch (e: Exception) {
+            Timber.tag(TAG).e(e, "Failed to attach Listen Together to the player")
+        }
+    }
+
+    private fun detachListenTogether() {
+        try {
+            listenTogetherManager.setPlayerConnection(null)
+            listenTogetherConnection?.dispose()
+        } catch (e: Exception) {
+            Timber.tag(TAG).e(e, "Failed to detach Listen Together from the player")
+        } finally {
+            listenTogetherConnection = null
+        }
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (dataStore.get(StopMusicOnTaskClearKey, false)) {

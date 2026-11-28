@@ -143,7 +143,6 @@ import com.metrolist.music.constants.ExperimentalLyricsKey
 import com.metrolist.music.constants.LibraryFilter
 import com.metrolist.music.constants.LastSeenVersionKey
 import com.metrolist.music.constants.ListenTogetherInTopBarKey
-import com.metrolist.music.constants.ListenTogetherUsernameKey
 import com.metrolist.music.constants.LyricsProviderOrderKey
 import com.metrolist.music.constants.SpotifyAccessTokenKey
 import com.metrolist.music.constants.MiniPlayerBottomSpacing
@@ -197,6 +196,11 @@ import com.metrolist.music.ui.theme.MetrolistTheme
 import com.metrolist.music.ui.theme.extractThemeColor
 import com.metrolist.music.ui.utils.appBarScrollBehavior
 import com.metrolist.music.ui.utils.resetHeightOffset
+import com.metrolist.music.listentogether.ListenTogetherInviteDialog
+import com.metrolist.music.ui.component.listentogether.ListenTogetherFeedbackHost
+import com.metrolist.music.ui.component.listentogether.LocalListenTogetherFeedback
+import com.metrolist.music.ui.component.listentogether.rememberListenTogetherFeedback
+import com.metrolist.music.listentogether.ListenTogetherLinks
 import com.metrolist.music.utils.DeepLinkRoutes
 import com.metrolist.music.utils.InternalIntents
 import com.metrolist.music.utils.SyncUtils
@@ -283,8 +287,6 @@ class MainActivity : ComponentActivity() {
                         playerConnection = PlayerConnection(this@MainActivity, service, database, lifecycleScope)
                         playerConnectionSnapshot = playerConnection
                         Timber.tag("MainActivity").d("PlayerConnection created successfully")
-                        // Connect Listen Together manager to player
-                        listenTogetherManager.setPlayerConnection(playerConnection)
                     } catch (e: Exception) {
                         Timber.tag("MainActivity").e(e, "Failed to create PlayerConnection")
                         // Retry after a delay of 500ms
@@ -293,7 +295,6 @@ class MainActivity : ComponentActivity() {
                             try {
                                 playerConnection = PlayerConnection(this@MainActivity, service, database, lifecycleScope)
                                 playerConnectionSnapshot = playerConnection
-                                listenTogetherManager.setPlayerConnection(playerConnection)
                             } catch (e2: Exception) {
                                 Timber.tag("MainActivity").e(e2, "Failed to create PlayerConnection on retry")
                             }
@@ -303,8 +304,6 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                // Disconnect Listen Together manager
-                listenTogetherManager.setPlayerConnection(null)
                 playerConnection?.dispose()
                 // DO NOT null out playerConnection here - keep it for when service reconnects
                 // DO NOT update playerConnectionSnapshot - this is the key to preventing recomposition
@@ -319,7 +318,6 @@ class MainActivity : ComponentActivity() {
             Timber.tag("MainActivity").w(e, "Service was not bound when attempting to unbind in $source")
         } finally {
             isServiceBound = false
-            listenTogetherManager.setPlayerConnection(null)
             playerConnection?.dispose()
             // DO NOT null out playerConnection here - keep it for reconnection
             // DO NOT update playerConnectionSnapshot - this prevents UI recomposition
@@ -356,10 +354,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        // CRITICAL FIX: Do NOT unbind service or dispose playerConnection here!
-        // Just disconnect ListenTogetherManager to stop audio routing
-        // This prevents UI recomposition when switching apps
-        listenTogetherManager.setPlayerConnection(null)
+        // Do NOT unbind the service or dispose playerConnection here: that recomposes the UI on
+        // every app switch. Listen Together is bound to the service, so it keeps syncing.
         super.onStop()
     }
 
@@ -979,6 +975,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                 val baseBg = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceContainer
+                val listenTogetherFeedback = rememberListenTogetherFeedback(listenTogetherManager)
 
                 CompositionLocalProvider(
                     LocalDatabase provides database,
@@ -990,8 +987,11 @@ class MainActivity : ComponentActivity() {
                     LocalShimmerTheme provides ShimmerTheme,
                     LocalSyncUtils provides syncUtils,
                     LocalListenTogetherManager provides listenTogetherManager,
+                    LocalListenTogetherFeedback provides listenTogetherFeedback,
                     LocalChangelogState provides showChangelog,
                 ) {
+                    ListenTogetherInviteDialog(listenTogetherManager)
+
                     if (showChangelog.value) {
                         ChangelogScreen(onDismiss = { showChangelog.value = false })
                     }
@@ -1357,6 +1357,12 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
 
+                    // Listen Together feedback sits above the player and menus.
+                    ListenTogetherFeedbackHost(
+                        feedback = listenTogetherFeedback,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+
                     if (showAccountDialog) {
                         AccountSettingsDialog(
                             
@@ -1441,14 +1447,13 @@ class MainActivity : ComponentActivity() {
         if (!uri.isHierarchical) return
         val coroutineScope = lifecycle.coroutineScope
 
-        val listenCode =
-            uri.getQueryParameter("code")
-                ?: uri.getQueryParameter("room")
-                ?: uri.pathSegments.getOrNull(1)
-        val isListenLink = uri.pathSegments.firstOrNull() == "listen" || uri.host?.equals("listen", ignoreCase = true) == true
-        if (!listenCode.isNullOrBlank() && isListenLink) {
-            val username = dataStore.get(ListenTogetherUsernameKey, "").ifBlank { "Guest" }
-            listenTogetherManager.joinRoom(listenCode, username)
+        // Invite links never join on their own: show the Listen Together screen and ask first.
+        val inviteCode = ListenTogetherLinks.parseInviteCode(uri.toString())
+        if (inviteCode != null) {
+            listenTogetherManager.offerInvite(inviteCode)
+            val listenTogetherRoute =
+                if (dataStore.get(ListenTogetherInTopBarKey, true)) "listen_together_from_topbar" else Screens.ListenTogether.route
+            navController.navigate(listenTogetherRoute) { launchSingleTop = true }
             return
         }
 

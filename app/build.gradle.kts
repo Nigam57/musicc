@@ -138,7 +138,7 @@ android {
                 ?: System.getenv("CRASH_REPORT_TOKEN") ?: ""
             buildConfigField("String", "CRASH_REPORT_TOKEN", "\"$crashToken\"")
             if (appNameOverride == null) {
-                resValue("string", "app_name", "Neuma Debug 1")
+                resValue("string", "app_name", "Neuma Debug")
             }
             signingConfig =
                 if (workflowDebugKeystoreFile != null) {
@@ -264,6 +264,9 @@ dependencies {
     implementation(libs.browser)
     implementation(libs.hilt.navigation)
     implementation(libs.datastore)
+    implementation(libs.work.runtime)
+    // QR codes for Listen Together invites (encoder only)
+    implementation(libs.zxing.core)
 
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)

@@ -48,6 +48,7 @@ import com.metrolist.music.playback.queues.ListQueue
 import com.metrolist.music.ui.component.DefaultDialog
 import com.metrolist.music.ui.component.Material3MenuGroup
 import com.metrolist.music.ui.component.Material3MenuItemData
+import com.metrolist.music.ui.player.rememberIsListenTogetherGuest
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
@@ -68,8 +69,7 @@ fun YouTubeSelectionSongMenu(
         mutableStateOf(false)
     }
 
-    val listenTogetherManager = com.metrolist.music.LocalListenTogetherManager.current
-    val isGuest = listenTogetherManager?.isInRoom == true && listenTogetherManager.isHost == false
+    val isGuest = rememberIsListenTogetherGuest()
 
     var downloadState by remember {
         mutableIntStateOf(Download.STATE_STOPPED)
