@@ -640,7 +640,7 @@ fun PaletteItem(
                 val height = size.height
                 
                 drawRect(
-                    color = colorScheme.onPrimary,
+                    color = colorScheme.primary,
                     topLeft = Offset(0f, 0f),
                     size = Size(width, height / 2)
                 )

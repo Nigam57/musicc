@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Neuma logo (vinyl record with a music note), traced from the launcher foreground. Tintable. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="224"
+    android:viewportHeight="224">
+    <group
+        android:translateX="-104"
+        android:translateY="-104">
+        <!-- Outer edge, open at the top right where the note sits -->
+        <path
+            android:pathData="M281.22,133.71A105,105 0,1 0,313.77 177.69"
+            android:strokeWidth="6"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round" />
+        <!-- Grooves -->
+        <path
+            android:pathData="M159.8,237.19A57.5,57.5 0,0 0,202.53 274.34"
+            android:strokeWidth="5"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M133.79,225.28A81,81 0,0 0,216.83 294.95"
+            android:strokeWidth="5"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round" />
+        <!-- Label with spindle hole -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M175,215a43,43 0,1 0,86 0a43,43 0,1 0,-86 0zM207.5,215a10.5,10.5 0,1 0,21 0a10.5,10.5 0,1 0,-21 0z" />
+        <!-- Note: stem and flag -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M297.5,129L301,124L305,126L308,133L320,135.5L323,138.5L321,142.5L312,143.5L304.5,141.5L304.5,163L297.5,163z" />
+        <!-- Note head -->
+        <group
+            android:pivotX="290"
+            android:pivotY="164.5"
+            android:rotation="-25">
+            <path
+                android:fillColor="#FFFFFFFF"
+                android:pathData="M276,164.5a14,9.5 0,1 0,28 0a14,9.5 0,1 0,-28 0z" />
+        </group>
+    </group>
+</vector>

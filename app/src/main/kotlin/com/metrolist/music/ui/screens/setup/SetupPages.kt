@@ -314,21 +314,14 @@ fun WelcomePage() {
                 }
                 .size(132.dp)
                 .clip(RoundedCornerShape(44.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.tertiary,
-                        ),
-                    ),
-                ),
+                .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = painterResource(R.drawable.small_icon),
+                painter = painterResource(R.drawable.neuma_logo),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(68.dp),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(92.dp),
             )
         }
 
@@ -622,7 +615,7 @@ fun PlayerPage() {
             experimentalLyrics = experimentalLyrics,
         )
 
-        Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         SectionLabel(R.string.setup_player_background)
         SegmentedChoice(
@@ -681,7 +674,7 @@ private fun PlayerPreview(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     // Stand-in artwork drawn from the theme, so the preview never needs the network.
-    val artworkBrush = Brush.linearGradient(listOf(colorScheme.primary, colorScheme.tertiary))
+    val artworkColor = colorScheme.primaryContainer
 
     val backgroundModifier = when (backgroundStyle) {
         PlayerBackgroundStyle.DEFAULT -> Modifier.background(colorScheme.surfaceContainerHighest)
@@ -691,7 +684,7 @@ private fun PlayerPreview(
             ),
         )
         PlayerBackgroundStyle.BLUR -> Modifier
-            .background(artworkBrush)
+            .background(artworkColor)
             .background(colorScheme.surface.copy(alpha = 0.55f))
     }
 
@@ -729,13 +722,13 @@ private fun PlayerPreview(
                 modifier = Modifier
                     .size(112.dp)
                     .clip(RoundedCornerShape(20.dp))
-                    .background(artworkBrush),
+                    .background(artworkColor),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painter = painterResource(R.drawable.music_note),
                     contentDescription = null,
-                    tint = colorScheme.onPrimary,
+                    tint = colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(44.dp),
                 )
             }
@@ -895,10 +888,10 @@ private fun NavigationPreview(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(208.dp)
+            .height(184.dp)
             .clip(PreviewShape)
             // Stands in for app content showing behind a translucent bar.
-            .background(Brush.linearGradient(listOf(colorScheme.primaryContainer, colorScheme.tertiaryContainer)))
+            .background(colorScheme.primaryContainer)
             .border(1.dp, colorScheme.outlineVariant, PreviewShape),
         contentAlignment = Alignment.BottomCenter,
     ) {
